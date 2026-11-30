@@ -30,7 +30,7 @@ import psutil
 import features
 
 APP_NAME = "PerfMon"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.3.1"
 HOST, PORT = "127.0.0.1", 8765
 INTERVAL = 1.0          # seconds between samples
 HISTORY = 300           # samples kept for the graphs (5 minutes)
@@ -402,6 +402,16 @@ class Sampler(threading.Thread):
         by_mem = sorted(items, key=lambda i: i["mem"], reverse=True)[:n]
         by_io = sorted(items, key=lambda i: i["io_r"] + i["io_w"], reverse=True)[:n]
         by_net = sorted((i for i in items if i["conns"]), key=lambda i: i["conns"], reverse=True)[:n]
+        # icons only for the ~60 processes actually shown; exe path looked up once per pid
+        icons = getattr(self, "_icons", {})
+        self._icons = {pid: k for pid, k in icons.items() if pid in seen}
+        for it in {id(i): i for lst in (by_cpu, by_mem, by_io, by_net) for i in lst}.values():
+            if it["pid"] not in self._icons:
+                try:
+                    self._icons[it["pid"]] = features.Icons.key(psutil.Process(it["pid"]).exe())
+                except (psutil.Error, OSError):
+                    self._icons[it["pid"]] = None
+            it["icon"] = self._icons[it["pid"]]
         return by_cpu, by_mem, len(items), by_io, by_net
 
     def _gpu(self):
@@ -836,7 +846,7 @@ class Handler(BaseHTTPRequestHandler):
             if not features.token_ok(token, settings.get("remote", "token")):
                 return self.send_error(403, "Open the link shown in PerfMon's Settings on the other PC.")
             if path not in ("/", "/index.html", "/stream", "/api/info", "/api/history", "/api/peer",
-                            "/api/summary", "/api/settings"):
+                            "/api/summary", "/api/settings") and not path.startswith("/api/icon/"):
                 return self.send_error(403)
         if path in ("/", "/index.html"):
             body = (STATIC / "index.html").read_bytes()
@@ -847,6 +857,19 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Set-Cookie", f"pmtoken={q['token'][0]}; HttpOnly; SameSite=Strict; Path=/")
             self.end_headers()
             self.wfile.write(body)
+        elif path.startswith("/api/icon/") and path.endswith(".png"):
+            png = features.Icons.png(path[len("/api/icon/"):-4])
+            if not png:
+                return self.send_error(404)
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(png)))
+            self.send_header("Cache-Control", "max-age=604800, immutable")
+            self.end_headers()
+            try:
+                self.wfile.write(png)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass  # page navigated away
         elif path == "/api/info":
             self._json({**system_info(), "remote": self.remote})
         elif path == "/api/settings":
