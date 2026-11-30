@@ -2,7 +2,7 @@
 ; this directly (it prepares dist\PerfMon\ and vendor\ first).
 
 #define AppName "PerfMon"
-#define AppVersion "1.3.2"
+#define AppVersion "1.4.0"
 #define AppExe "PerfMon.exe"
 
 [Setup]

@@ -5,7 +5,9 @@ Run:  python server.py            (opens a desktop window)
       python server.py --browser  (opens in the default browser instead)
 """
 import hashlib
+import hmac
 import json
+import secrets
 import multiprocessing as mp
 import os
 import platform
@@ -30,7 +32,7 @@ import psutil
 import features
 
 APP_NAME = "PerfMon"
-APP_VERSION = "1.3.2"
+APP_VERSION = "1.4.0"
 HOST, PORT = "127.0.0.1", 8765
 INTERVAL = 1.0          # seconds between samples
 HISTORY = 300           # samples kept for the graphs (5 minutes)
@@ -636,6 +638,22 @@ def run_benchmark(progress):
 # --------------------------------------------------------------------------- #
 RELEASES_API = "https://api.github.com/repos/Sachintha1994/perfmon/releases/latest"
 UPDATE_ASSET = "PerfMon-Setup.exe"
+# Ed25519 public key for release signatures (packaging/sign_release.py). The private key is kept
+# offline by the maintainer, so even someone with access to the GitHub account can't push an
+# installer that PerfMon will run. Updates without a valid PerfMon-Setup.exe.sig are refused.
+UPDATE_PUBLIC_KEY = "1d6dc50a639d9a929b8c72e66d285288148c51426203b0a3fa140c795b520422"
+
+
+def verify_release_signature(data, sig_b64):
+    import base64
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    try:
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(UPDATE_PUBLIC_KEY)).verify(
+            base64.b64decode(sig_b64.strip(), validate=True), data)
+        return True
+    except (InvalidSignature, ValueError):
+        return False
 FROZEN = getattr(sys, "frozen", False)
 
 
@@ -668,10 +686,12 @@ class Updater:
         asset = next((a for a in assets if a["name"] == UPDATE_ASSET), assets[0] if assets else None)
         latest = rel.get("tag_name", "").lstrip("vV")
         digest = (asset or {}).get("digest") or ""
+        sig = next((a for a in rel.get("assets", []) if asset and a.get("name") == asset["name"] + ".sig"), None)
         cls.info = {
             "ok": True, "current": APP_VERSION, "latest": latest,
             "available": bool(asset) and _ver(latest) > _ver(APP_VERSION),
-            "can_install": FROZEN and bool(asset) and digest.startswith("sha256:"),
+            "can_install": FROZEN and bool(asset) and digest.startswith("sha256:") and bool(sig),
+            "signed": bool(sig), "sig_url": sig and sig.get("browser_download_url"),
             "title": rel.get("name") or rel.get("tag_name"), "notes_url": rel.get("html_url"),
             "published_at": rel.get("published_at"),
             "asset": asset and {"name": asset["name"], "size": asset.get("size"),
@@ -701,7 +721,7 @@ class Updater:
                 raise RuntimeError("You already have the latest version.")
             if not info["can_install"]:
                 raise RuntimeError("This copy can't update itself (running from source, or the "
-                                   "release has no verifiable installer).")
+                                   "release has no signed, verifiable installer).")
             a = info["asset"]
             folder = Path(tempfile.gettempdir()) / "PerfMon-update"
             folder.mkdir(exist_ok=True)
@@ -718,6 +738,14 @@ class Updater:
             if h.hexdigest() != a["sha256"]:
                 dest.unlink(missing_ok=True)
                 raise RuntimeError("Downloaded file failed the SHA-256 check and was deleted.")
+            # The checksum comes from GitHub; the signature proves the file came from the maintainer.
+            sreq = urllib.request.Request(info["sig_url"], headers={"User-Agent": f"{APP_NAME}/{APP_VERSION}"})
+            with urllib.request.urlopen(sreq, timeout=15) as r:
+                sig_b64 = r.read(4096).decode("ascii", "replace")
+            if not verify_release_signature(dest.read_bytes(), sig_b64):
+                dest.unlink(missing_ok=True)
+                raise RuntimeError("The installer's signature is not valid, so it was deleted and not run. "
+                                   "Download PerfMon only from its GitHub releases page.")
             st["phase"] = "launching"
             # Inno Setup elevates itself (UAC prompt), upgrades in place and relaunches PerfMon.
             # /SILENT keeps the user's previous choices (e.g. temperature monitoring).
@@ -837,10 +865,29 @@ class Handler(BaseHTTPRequestHandler):
     def _route(self):
         return urllib.parse.urlparse(self.path).path
 
+    def _session_ok(self):
+        """Per-launch secret: only PerfMon's own window (opened with ?k=SESSION, which sets a cookie)
+        may use the local server, so other users or programs on this PC get 403."""
+        m = re.search(r"(?:^|;\s*)pmsess=([^;]+)", self.headers.get("Cookie") or "")
+        return bool(m) and hmac.compare_digest(m.group(1), SESSION)
+
     def do_GET(self):
         if not self.remote and not self._local_ok():
             return self.send_error(403)
         path, q = self._route(), self._query()
+        if not self.remote:
+            k = (q.get("k") or [""])[0]
+            if path == "/" and k and hmac.compare_digest(k, SESSION):
+                # trade the one-time URL secret for a cookie, and drop it from the address bar
+                # (the #page fragment is kept by the browser across the redirect)
+                self.send_response(302)
+                self.send_header("Set-Cookie", f"pmsess={SESSION}; HttpOnly; SameSite=Strict; Path=/")
+                self.send_header("Location", "/")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            if not self._session_ok():
+                return self.send_error(403, "Open PerfMon from its window or tray icon.")
         if self.remote:
             token = (q.get("token") or [None])[0] or self._cookie_token()
             if not features.token_ok(token, settings.get("remote", "token")):
@@ -956,7 +1003,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         # Actions only from PerfMon's own page: a custom header can't be sent cross-site
         # without a CORS preflight, which this server never approves.
-        if self.remote or not self._local_ok() or self.headers.get("X-PerfMon") != "1":
+        if (self.remote or not self._local_ok() or not self._session_ok()
+                or self.headers.get("X-PerfMon") != "1"):
             return self.send_error(403)
         body = self._body()
         route = self._route()
@@ -1100,8 +1148,14 @@ def apply_settings():
 # Desktop shell: window, tray icon, mini overlay, notifications
 # --------------------------------------------------------------------------- #
 APP_URL = None
+SESSION = secrets.token_urlsafe(32)  # new every launch; see Handler._session_ok
 main_window = overlay_window = None
 quitting = False
+
+
+def app_url(page=""):
+    """URL that logs a window in to this launch's session (the secret is swapped for a cookie)."""
+    return f"{APP_URL}/?k={SESSION}" + (f"#{page}" if page else "")
 
 
 def notify(title, text):
@@ -1126,7 +1180,7 @@ def show_main():
         main_window.show()
         main_window.restore()
     else:
-        webbrowser.open(APP_URL)
+        webbrowser.open(app_url())
 
 
 def toggle_overlay():
@@ -1134,13 +1188,13 @@ def toggle_overlay():
     try:
         import webview
     except ImportError:
-        return webbrowser.open(APP_URL + "/#mini")
+        return webbrowser.open(app_url("mini"))
     if overlay_window is not None:
         w, overlay_window = overlay_window, None
         w.destroy()
         return
     overlay_window = webview.create_window(
-        "PerfMon mini", APP_URL + "/#mini", width=250, height=176, resizable=False, frameless=True,
+        "PerfMon mini", app_url("mini"), width=250, height=176, resizable=False, frameless=True,
         easy_drag=True, on_top=True, background_color="#0a0e1a",
         x=max(0, _screen_w() - 270), y=40)
 
@@ -1224,9 +1278,9 @@ def main():
     sampler = Sampler()
     sampler.start()
     srv = make_server()
-    APP_URL = url = f"http://{HOST}:{srv.server_address[1]}"
-    if "--page" in sys.argv[:-1]:  # e.g. --page thermals
-        url += "/#" + sys.argv[sys.argv.index("--page") + 1]
+    APP_URL = f"http://{HOST}:{srv.server_address[1]}"
+    page = sys.argv[sys.argv.index("--page") + 1] if "--page" in sys.argv[:-1] else ""  # e.g. --page thermals
+    url = app_url(page)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     threading.Thread(target=autostart_sensors, daemon=True).start()
     threading.Thread(target=update_checker, daemon=True).start()
