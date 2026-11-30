@@ -154,7 +154,10 @@ td { padding: 9px 10px; border-bottom: 1px solid var(--line); font-variant-numer
 tbody tr { transition: background .15s; } tbody tr:hover { background: var(--panel-hi); }
 td.n, th.n { text-align: right; }
 .pname { display: flex; align-items: center; gap: 10px; font-weight: 500; }
-.av { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #fff; flex: none; }
+.av { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #fff; flex: none; position: relative; }
+.av img { position: absolute; inset: 1px; width: 24px; height: 24px; opacity: 0; }
+.av.ic { background: none !important; color: transparent; }
+.av.ic img { opacity: 1; }
 .bar-cell { display: flex; align-items: center; gap: 10px; justify-content: flex-end; }
 .bar-cell .b { width: 90px; height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; }
 .bar-cell .b i { display: block; height: 100%; border-radius: 3px; }
@@ -837,8 +840,16 @@ addEventListener("hashchange", () => go(location.hash.slice(1)));
 
 // ================= render =================
 const AV_COLORS = ["#4d8dff", "#ff8a3d", "#2fd4a7", "#e0a100", "#e2558b", "#25a244", "#8b6cf0", "#ec4f50"];
-const avatar = n => { let h = 0; for (const c of n) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return `<span class="av" style="background:${AV_COLORS[h % AV_COLORS.length]}">${esc(n.replace(/\.exe$/i, "").slice(0, 2).toUpperCase())}</span>`; };
+// App icon from the server (real exe icon); letters on a colour as the fallback.
+// Icons that loaded once render as icons straight away, so rows refreshed every second don't flicker.
+const ICON_OK = new Set(), ICON_BAD = new Set(), ICON_BY_NAME = {};
+function iconLoaded(img, k) { ICON_OK.add(k); img.parentNode.classList.add("ic"); }
+function iconFailed(img, k) { ICON_BAD.add(k); img.remove(); }
+const avatar = (n, icon) => { let h = 0; for (const c of n) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  if (icon) ICON_BY_NAME[n.toLowerCase()] = icon; else icon = ICON_BY_NAME[n.toLowerCase()];
+  const img = icon && !ICON_BAD.has(icon)
+    ? `<img src="/api/icon/${icon}.png" alt="" onload="iconLoaded(this,'${icon}')" onerror="iconFailed(this,'${icon}')">` : "";
+  return `<span class="av${img && ICON_OK.has(icon) ? " ic" : ""}" style="background:${AV_COLORS[h % AV_COLORS.length]}">${esc(n.replace(/\.exe$/i, "").slice(0, 2).toUpperCase())}${img}</span>`; };
 const cleanName = n => n.replace(/\.exe$/i, "");
 
 let last = null, paused = false, procSort = "cpu", procFilter = "", info = {};
@@ -902,7 +913,7 @@ function render(s) {
   $("coreMeta").textContent = `${s.cores.length} logical processors`;
 
   // mini lists
-  const mini = (list, f) => (list || []).slice(0, 5).map(p => `<div class="row">${avatar(p.name)}<span class="nm" title="${esc(p.name)}">${esc(cleanName(p.name))}</span><b>${f(p)}</b></div>`).join("") || `<div class="empty">–</div>`;
+  const mini = (list, f) => (list || []).slice(0, 5).map(p => `<div class="row">${avatar(p.name, p.icon)}<span class="nm" title="${esc(p.name)}">${esc(cleanName(p.name))}</span><b>${f(p)}</b></div>`).join("") || `<div class="empty">–</div>`;
   $("miniProcs").innerHTML = mini(s.procs_cpu, p => `${p.cpu.toFixed(1)}%`);
   $("miniMem").innerHTML = mini(s.procs_mem, p => fmtBytes(p.mem));
 
@@ -1144,7 +1155,7 @@ function renderProcs() {
   if (procFilter) list = list.filter(p => p.name.toLowerCase().includes(procFilter));
   const maxMem = Math.max(1, ...(last.procs_mem || []).map(p => p.mem));
   const io = p => (p.io_r || 0) + (p.io_w || 0);
-  $("procs").innerHTML = list.map(p => `<tr><td><div class="pname">${avatar(p.name)}${esc(cleanName(p.name))}</div></td><td class="n muted">${p.pid}</td>
+  $("procs").innerHTML = list.map(p => `<tr><td><div class="pname">${avatar(p.name, p.icon)}${esc(cleanName(p.name))}</div></td><td class="n muted">${p.pid}</td>
     <td class="n"><div class="bar-cell"><div class="b"><i style="width:${Math.min(100, p.cpu)}%;background:var(--s1)"></i></div><span>${p.cpu.toFixed(1)}%</span></div></td>
     <td class="n"><div class="bar-cell"><div class="b"><i style="width:${p.mem / maxMem * 100}%;background:var(--s3)"></i></div><span>${fmtBytes(p.mem)}</span></div></td>
     <td class="n muted" title="read ${fmtRate(p.io_r || 0)} · write ${fmtRate(p.io_w || 0)}">${io(p) ? fmtRate(io(p)) : "–"}</td>
@@ -1302,7 +1313,7 @@ const pingChart = new LineChart($("cPing"), { series: [{ name: "Internet", color
   fmt: v => `${Math.round(v)} ms`, window: 300 });
 const VERDICT = { Good: "--good", Slow: "--warn", Unstable: "--serious", Offline: "--crit" };
 function renderNetLive(s) {   // the parts that come with every sample
-  const appRow = (p, right) => `<div class="li">${avatar(p.name)}<span class="grow ellip">${esc(cleanName(p.name))}</span><b>${right}</b></div>`;
+  const appRow = (p, right) => `<div class="li">${avatar(p.name, p.icon)}<span class="grow ellip">${esc(cleanName(p.name))}</span><b>${right}</b></div>`;
   $("netApps").innerHTML = (s.procs_net || []).slice(0, 8).map(p => appRow(p, `${p.conns}`)).join("") || `<div class="empty">No apps online</div>`;
   $("ioApps").innerHTML = (s.procs_io || []).filter(p => p.io_r + p.io_w > 0).slice(0, 8)
     .map(p => appRow(p, `${fmtRate(p.io_r)} / ${fmtRate(p.io_w)}`)).join("") || `<div class="empty">Nothing reading or writing</div>`;
@@ -1381,7 +1392,7 @@ async function loadStartup(force) {
   $("crashRows").innerHTML = ev.app_crashes.slice(0, 12).map(a => `<tr><td>${esc(cleanName(a.name))}</td><td class="muted">${a.kind === "hang" ? "Froze" : "Crashed"}</td>
     <td class="n">${a.count}</td><td class="n muted">${ago(a.last)}</td></tr>`).join("") || `<tr><td colspan="4" class="empty">None</td></tr>`;
   $("suMeta").textContent = `${su.filter(x => x.enabled).length} of ${su.length} turned on`;
-  $("suRows").innerHTML = su.map(x => `<tr><td><div class="pname">${avatar(x.name)}<span class="ellip" title="${esc(x.command)}">${esc(x.name)}</span></div></td>
+  $("suRows").innerHTML = su.map(x => `<tr><td><div class="pname">${avatar(x.name, x.icon)}<span class="ellip" title="${esc(x.command)}">${esc(x.name)}</span></div></td>
     <td class="muted" style="white-space:nowrap">${x.all_users ? "All users" : "You"}</td><td class="n muted">${x.running ? (x.mem ? fmtBytes(x.mem) : "Yes") : "–"}</td>
     <td class="n"><label class="switch act"><input type="checkbox" ${x.enabled ? "checked" : ""} data-id="${esc(x.id)}"><i></i></label></td></tr>`).join("")
     || `<tr><td colspan="4" class="empty">No startup apps</td></tr>`;

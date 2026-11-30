@@ -643,11 +643,15 @@ def startup_apps():
         elif os.path.isdir(path):
             entries = [(f, os.path.join(path, f)) for f in os.listdir(path) if f.lower() != "desktop.ini"]
         for name, cmd in entries:
+            full = cmd if kind == "dir" else _exe_of(cmd)
+            if kind == "reg" and full and not os.path.isabs(full):
+                full = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", full)
             exe = os.path.basename(_exe_of(cmd)).lower()
             items.append({"id": f"{src}|{name}", "name": os.path.splitext(name)[0] if kind == "dir" else name,
                           "command": cmd, "source": src, "enabled": _approved(winreg, aroot, akey, name),
                           "all_users": src not in ("HKCU", "user-folder"),
-                          "running": exe in running, "mem": running.get(exe)})
+                          "running": exe in running, "mem": running.get(exe),
+                          "icon": Icons.key(full) if full and os.path.exists(full) else None})
     return sorted(items, key=lambda x: (not x["enabled"], x["name"].lower()))
 
 
@@ -668,6 +672,126 @@ def set_startup(item_id, enabled):
         return False, "This entry is for all users, so changing it needs administrator rights. Use Task Manager → Startup apps."
     except OSError as e:
         return False, str(e)
+
+
+# --------------------------------------------------------------------------- #
+# App icons: extract an exe's (or shortcut's) icon with the Windows shell, serve as PNG
+# --------------------------------------------------------------------------- #
+from ctypes import wintypes as _wt
+
+
+class _SHFILEINFOW(ctypes.Structure):
+    _fields_ = [("hIcon", _wt.HANDLE), ("iIcon", ctypes.c_int), ("dwAttributes", _wt.DWORD),
+                ("szDisplayName", ctypes.c_wchar * 260), ("szTypeName", ctypes.c_wchar * 80)]
+
+
+class _BMIH(ctypes.Structure):
+    _fields_ = [("biSize", _wt.DWORD), ("biWidth", ctypes.c_long), ("biHeight", ctypes.c_long),
+                ("biPlanes", _wt.WORD), ("biBitCount", _wt.WORD), ("biCompression", _wt.DWORD),
+                ("biSizeImage", _wt.DWORD), ("biXPelsPerMeter", ctypes.c_long), ("biYPelsPerMeter", ctypes.c_long),
+                ("biClrUsed", _wt.DWORD), ("biClrImportant", _wt.DWORD)]
+
+
+def _win_api():
+    """Private DLL handles with 64-bit-safe signatures (handles are pointers, not ints)."""
+    H = _wt.HANDLE
+    sh, us, gd, ole = (ctypes.WinDLL(n) for n in ("shell32", "user32", "gdi32", "ole32"))
+    sh.SHGetFileInfoW.argtypes = [_wt.LPCWSTR, _wt.DWORD, ctypes.POINTER(_SHFILEINFOW), ctypes.c_uint, ctypes.c_uint]
+    sh.SHGetFileInfoW.restype = ctypes.c_size_t
+    us.GetDC.argtypes, us.GetDC.restype = [H], H
+    us.ReleaseDC.argtypes = [H, H]
+    us.DrawIconEx.argtypes = [H, ctypes.c_int, ctypes.c_int, H, ctypes.c_int, ctypes.c_int, ctypes.c_uint, H, ctypes.c_uint]
+    us.DestroyIcon.argtypes = [H]
+    gd.CreateCompatibleDC.argtypes, gd.CreateCompatibleDC.restype = [H], H
+    gd.CreateDIBSection.argtypes = [H, ctypes.POINTER(_BMIH), ctypes.c_uint, ctypes.POINTER(ctypes.c_void_p), H, _wt.DWORD]
+    gd.CreateDIBSection.restype = H
+    gd.SelectObject.argtypes, gd.SelectObject.restype = [H, H], H
+    gd.DeleteObject.argtypes = [H]
+    gd.DeleteDC.argtypes = [H]
+    return sh, us, gd, ole
+
+
+def _icon_png(path, size=32):
+    from PIL import Image
+    import io
+    sh, us, gd, ole = _win_api()
+    ole.CoInitialize(None)
+    info = _SHFILEINFOW()
+    if not sh.SHGetFileInfoW(path, 0, ctypes.byref(info), ctypes.sizeof(info), 0x100) or not info.hIcon:  # SHGFI_ICON
+        return None
+    screen = us.GetDC(None)
+    dc = gd.CreateCompatibleDC(screen)
+
+    def draw(flags):
+        bmi = _BMIH(ctypes.sizeof(_BMIH), size, -size, 1, 32, 0, 0, 0, 0, 0, 0)
+        bits = ctypes.c_void_p()
+        bmp = gd.CreateDIBSection(dc, ctypes.byref(bmi), 0, ctypes.byref(bits), None, 0)
+        old = gd.SelectObject(dc, bmp)
+        us.DrawIconEx(dc, 0, 0, info.hIcon, size, size, 0, None, flags)
+        data = ctypes.string_at(bits, size * size * 4)
+        gd.SelectObject(dc, old)
+        gd.DeleteObject(bmp)
+        return data
+    try:
+        img = Image.frombuffer("RGBA", (size, size), draw(0x3), "raw", "BGRA", 0, 1)  # DI_NORMAL
+        if img.getextrema()[3][1] == 0:  # old icon without alpha: use its mask for transparency
+            mask = Image.frombuffer("RGBA", (size, size), draw(0x1), "raw", "BGRA", 0, 1).convert("L")
+            img.putalpha(mask.point(lambda v: 0 if v > 127 else 255))
+    finally:
+        gd.DeleteDC(dc)
+        us.ReleaseDC(None, screen)
+        us.DestroyIcon(info.hIcon)
+    out = io.BytesIO()
+    img.save(out, "PNG")
+    return out.getvalue()
+
+
+class Icons:
+    """Icon keys are a hash of the file path, so the page can cache each icon for good."""
+    paths, pngs = {}, {}
+    lock = threading.Lock()
+    _todo = None
+
+    @classmethod
+    def key(cls, path):
+        if not path or not os.path.isfile(path):  # e.g. "Registry", "MemCompression": no file, no icon
+            return None
+        k = hashlib.sha1(path.lower().encode("utf-8", "replace")).hexdigest()[:16]
+        if k not in cls.paths:
+            cls.paths[k] = path
+            cls._warm(k)
+        return k
+
+    @classmethod
+    def _warm(cls, k):
+        """Extract new icons in the background (~0.3 s each), so the page gets them instantly.
+        Otherwise a page full of new icons ties up the browser's 6 connections and stalls the live feed."""
+        import queue
+        if cls._todo is None:
+            cls._todo = queue.Queue()
+
+            def worker():
+                while True:
+                    cls.png(cls._todo.get())
+            threading.Thread(target=worker, daemon=True, name="icons").start()
+        cls._todo.put(k)
+
+    @classmethod
+    def png(cls, key):
+        if key in cls.pngs:
+            return cls.pngs[key]
+        path = cls.paths.get(key)
+        if not path or not os.path.exists(path):
+            return None
+        with cls.lock:
+            if key in cls.pngs:  # extracted by the other thread while we waited
+                return cls.pngs[key]
+            try:
+                png = _icon_png(path)
+            except Exception:
+                png = None
+            cls.pngs[key] = png
+        return png
 
 
 # --------------------------------------------------------------------------- #

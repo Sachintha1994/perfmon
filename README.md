@@ -214,6 +214,8 @@ perfmon/
 
 ## Changelog
 
+**1.3.1** — Real app icons: the Processes page, the Overview app lists, Network, History and Startup apps now show each program's own icon (extracted from its .exe or shortcut and cached), with the coloured letters as the fallback for Windows-internal processes and apps Windows won't let PerfMon inspect.
+
 **1.3.0** — Big feature release. New pages: **Hardware** (GPU for Intel/AMD/NVIDIA, power draw, battery health, throttling detection, fans and voltages), **Network** (Wi-Fi details, ping, packet loss, jitter, apps online), **History** (7-day database, charts, health score with tips, hungriest apps), **Startup & events** (startup apps on/off, boot time, crashes), **Tools** (cleanup, large-file finder, power plans, stress test, CSV export, system report), **Other PCs** and **Settings**. Drive health on the Storage page; disk/network I/O, connections and **End task** on the Processes page. Windows **alerts**, a **tray icon** with live CPU %, close-to-tray, a **mini overlay**, °C/°F and refresh-rate settings, and an optional read-only **remote view**. Fixes: a second program could bind PerfMon's port and take over the dashboard; the server could refuse connections when a page made several requests at once. Hardened the local server against requests from other websites.
 
 **1.2.3** — Fix: the temperature setup card no longer appears now and then while LibreHardwareMonitor is running. Under heavy CPU or memory load LibreHardwareMonitor can reply slowly; PerfMon now polls it in the background with a longer timeout and keeps the last reading for 20 seconds before treating temperatures as unavailable.
