@@ -1,0 +1,1082 @@
+"""PerfMon features beyond the live sampler: settings, long-term history, alerts, throttling,
+network quality, Windows events, startup apps, cleanup, large files, power plans, stress test,
+exports, remote view and other PCs.
+
+Everything here is driven by server.py; nothing runs on import except constants.
+"""
+import csv
+import ctypes
+import hashlib
+import heapq
+import hmac
+import html
+import json
+import os
+import re
+import secrets
+import socket
+import sqlite3
+import subprocess
+import threading
+import time
+import urllib.parse
+import urllib.request
+from collections import deque
+from pathlib import Path
+
+import psutil
+
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def run(cmd, timeout=15):
+    """Run a console command without flashing a window; return stdout ('' on failure)."""
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+                              creationflags=NO_WINDOW, encoding="utf-8", errors="replace").stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def powershell(script, timeout=30):
+    return run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                "[Console]::OutputEncoding=[Text.Encoding]::UTF8;" + script], timeout)
+
+
+def downloads_dir():
+    d = Path.home() / "Downloads"
+    return d if d.is_dir() else Path.home()
+
+
+def reveal(path):
+    """Open Explorer with `path` selected."""
+    subprocess.Popen(["explorer", f"/select,{path}"], creationflags=NO_WINDOW)
+
+
+# --------------------------------------------------------------------------- #
+# Settings
+# --------------------------------------------------------------------------- #
+DEFAULTS = {
+    "units": "C",                 # C or F
+    "interval": 1,                # seconds between samples: 1, 2 or 5
+    "close_to_tray": True,        # closing the window keeps PerfMon running in the tray
+    "alerts": {
+        "enabled": True,
+        "cpu_temp": 95,           # °C
+        "cpu_load": 95, "cpu_load_mins": 3,
+        "mem": 95,                # % for 2 minutes
+        "disk_free_gb": 10,
+        "battery_low": 15,        # % while on battery
+        "throttle": True,
+    },
+    "ping_host": "1.1.1.1",       # internet latency target ("" = gateway only)
+    "history_days": 7,
+    "remote": {"enabled": False, "port": 8766, "token": ""},
+    "peers": [],                  # [{"name", "url"}] other PCs running PerfMon remote view
+}
+
+
+class Settings:
+    def __init__(self, path):
+        self.path = path
+        self.lock = threading.Lock()
+        self.data = json.loads(json.dumps(DEFAULTS))
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            self._merge(self.data, saved)
+        except (OSError, ValueError):
+            pass
+        if not self.data["remote"]["token"]:
+            self.data["remote"]["token"] = secrets.token_urlsafe(18)
+            self.save()
+
+    @staticmethod
+    def _merge(base, new):
+        for k, v in new.items():
+            if k in base and isinstance(base[k], dict) and isinstance(v, dict):
+                Settings._merge(base[k], v)
+            elif k in base:
+                base[k] = v
+
+    def get(self, *keys):
+        v = self.data
+        for k in keys:
+            v = v[k]
+        return v
+
+    def update(self, patch):
+        """Apply a validated partial update from the UI."""
+        clean = {}
+        if patch.get("units") in ("C", "F"):
+            clean["units"] = patch["units"]
+        if patch.get("interval") in (1, 2, 5):
+            clean["interval"] = patch["interval"]
+        if isinstance(patch.get("close_to_tray"), bool):
+            clean["close_to_tray"] = patch["close_to_tray"]
+        if isinstance(patch.get("ping_host"), str) and re.fullmatch(r"[\w.\-:]{0,100}", patch["ping_host"]):
+            clean["ping_host"] = patch["ping_host"]
+        if patch.get("history_days") in (1, 7, 30):
+            clean["history_days"] = patch["history_days"]
+        a = patch.get("alerts")
+        if isinstance(a, dict):
+            ca = {}
+            for k, lo, hi in (("cpu_temp", 60, 110), ("cpu_load", 50, 100), ("cpu_load_mins", 1, 60),
+                              ("mem", 50, 100), ("disk_free_gb", 1, 500), ("battery_low", 5, 50)):
+                if isinstance(a.get(k), (int, float)) and lo <= a[k] <= hi:
+                    ca[k] = a[k]
+            for k in ("enabled", "throttle"):
+                if isinstance(a.get(k), bool):
+                    ca[k] = a[k]
+            clean["alerts"] = ca
+        r = patch.get("remote")
+        if isinstance(r, dict):
+            cr = {}
+            if isinstance(r.get("enabled"), bool):
+                cr["enabled"] = r["enabled"]
+            if r.get("new_token") is True:
+                cr["token"] = secrets.token_urlsafe(18)
+            clean["remote"] = cr
+        with self.lock:
+            self._merge(self.data, clean)
+            self.save()
+        return self.data
+
+    def save(self):
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.write_text(json.dumps(self.data, indent=1), encoding="utf-8")
+        except OSError:
+            pass
+
+
+# --------------------------------------------------------------------------- #
+# Long-term history (SQLite): one averaged row every 10 s, top apps every minute
+# --------------------------------------------------------------------------- #
+COLS = ("cpu", "mem", "swap", "cpu_temp", "gpu_temp", "disk_temp", "disk_r", "disk_w",
+        "net_rx", "net_tx", "power_cpu", "power_bat", "battery", "clock", "gpu_load", "throttle", "ping")
+MAX_COLS = {"cpu_temp", "gpu_temp", "disk_temp", "throttle"}   # keep the peak, not the average
+
+
+def flatten(s):
+    t = s.get("temps") or {}
+    p = t.get("power") or {}
+    g = (t.get("gpus") or [None])[0] or {}
+    th = s.get("throttle") or {}
+    net = s.get("netq") or {}
+    return {
+        "cpu": s["cpu"], "mem": s["mem"]["percent"], "swap": s["swap"]["percent"],
+        "cpu_temp": t.get("cpu"), "gpu_temp": t.get("gpu"), "disk_temp": t.get("disk"),
+        "disk_r": s["disk_io"]["read"], "disk_w": s["disk_io"]["write"],
+        "net_rx": s["net"]["rx"], "net_tx": s["net"]["tx"],
+        "power_cpu": p.get("cpu"), "power_bat": p.get("battery"),
+        "battery": (s.get("battery") or {}).get("percent"),
+        "clock": t.get("cpu_clock") or s.get("freq"), "gpu_load": g.get("load"),
+        "throttle": 1 if th.get("active") else 0,
+        "ping": (net.get("internet") or {}).get("last"),
+    }
+
+
+class History:
+    def __init__(self, path, settings):
+        self.path, self.settings = path, settings
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(str(path), check_same_thread=False)
+        self.lock = threading.Lock()
+        with self.lock:
+            self.db.execute(f"CREATE TABLE IF NOT EXISTS samples (t INTEGER PRIMARY KEY, "
+                            f"{', '.join(c + ' REAL' for c in COLS)})")
+            self.db.execute("CREATE TABLE IF NOT EXISTS apps (t INTEGER, name TEXT, cpu REAL, mem REAL)")
+            self.db.execute("CREATE INDEX IF NOT EXISTS apps_t ON apps (t)")
+            self.db.execute("CREATE TABLE IF NOT EXISTS events (t INTEGER, kind TEXT, text TEXT)")
+            self.db.commit()
+        self.buf, self.apps, self.last_flush, self.last_apps, self.last_prune = [], {}, time.time(), time.time(), 0
+
+    def add(self, snap):
+        self.buf.append(flatten(snap))
+        for p in snap.get("procs_cpu") or []:
+            a = self.apps.setdefault(p["name"], [0.0, 0.0, 0])
+            a[0] += p["cpu"]
+            a[1] = max(a[1], p["mem"])
+            a[2] += 1
+        now = time.time()
+        if now - self.last_flush >= 10 and self.buf:
+            row = {}
+            for c in COLS:
+                vals = [b[c] for b in self.buf if b[c] is not None]
+                row[c] = (max(vals) if c in MAX_COLS else sum(vals) / len(vals)) if vals else None
+            with self.lock:
+                self.db.execute(f"INSERT OR REPLACE INTO samples (t, {', '.join(COLS)}) VALUES "
+                                f"({', '.join('?' * (len(COLS) + 1))})", [int(now)] + [row[c] for c in COLS])
+                self.db.commit()
+            self.buf, self.last_flush = [], now
+        if now - self.last_apps >= 60 and self.apps:
+            n = max(1, max(a[2] for a in self.apps.values()))
+            top = sorted(self.apps.items(), key=lambda kv: kv[1][0], reverse=True)[:8]
+            with self.lock:
+                self.db.executemany("INSERT INTO apps VALUES (?, ?, ?, ?)",
+                                    [(int(now), k, v[0] / n, v[1]) for k, v in top])
+                self.db.commit()
+            self.apps, self.last_apps = {}, now
+        if now - self.last_prune > 3600:
+            cut = now - self.settings.get("history_days") * 86400
+            with self.lock:
+                for tbl in ("samples", "apps", "events"):
+                    self.db.execute(f"DELETE FROM {tbl} WHERE t < ?", (cut,))
+                self.db.commit()
+            self.last_prune = now
+
+    def log_event(self, kind, text):
+        with self.lock:
+            self.db.execute("INSERT INTO events VALUES (?, ?, ?)", (int(time.time()), kind, text))
+            self.db.commit()
+
+    def range(self, hours, points=600):
+        since = time.time() - hours * 3600
+        bucket = max(10, int(hours * 3600 / points))
+        agg = ", ".join(f"{'MAX' if c in MAX_COLS else 'AVG'}({c})" for c in COLS)
+        with self.lock:
+            rows = self.db.execute(f"SELECT MIN(t), {agg} FROM samples WHERE t >= ? "
+                                   f"GROUP BY t / {bucket} ORDER BY 1", (since,)).fetchall()
+        return {"cols": ["t", *COLS], "rows": rows, "bucket": bucket}
+
+    def rows(self, hours):
+        with self.lock:
+            return self.db.execute(f"SELECT t, {', '.join(COLS)} FROM samples WHERE t >= ? ORDER BY t",
+                                   (time.time() - hours * 3600,)).fetchall()
+
+    def summary(self, hours):
+        since = time.time() - hours * 3600
+        with self.lock:
+            r = self.db.execute(
+                "SELECT COUNT(*), AVG(cpu), MAX(cpu), AVG(mem), MAX(mem), MAX(cpu_temp), AVG(cpu_temp), "
+                "SUM(throttle), SUM(CASE WHEN cpu >= 90 THEN 1 ELSE 0 END), "
+                "SUM(CASE WHEN mem >= 90 THEN 1 ELSE 0 END), MAX(gpu_temp), MAX(disk_temp), "
+                "AVG(ping), SUM(net_rx), SUM(net_tx), MIN(t) FROM samples WHERE t >= ?", (since,)).fetchone()
+            apps = self.db.execute(
+                "SELECT name, AVG(cpu) * COUNT(*) / (SELECT MAX(1, COUNT(DISTINCT t)) FROM apps WHERE t >= ?), "
+                "MAX(mem) FROM apps WHERE t >= ? GROUP BY name ORDER BY 2 DESC LIMIT 8",
+                (since, since)).fetchall()
+            events = self.db.execute("SELECT t, kind, text FROM events WHERE t >= ? ORDER BY t DESC LIMIT 50",
+                                     (since,)).fetchall()
+        n = r[0] or 0
+        mins = lambda k: round((k or 0) * 10 / 60)  # rows are 10 s apart
+        return {
+            "hours": hours, "samples": n, "since": r[15], "covered_mins": mins(n),
+            "cpu_avg": r[1], "cpu_max": r[2], "mem_avg": r[3], "mem_max": r[4],
+            "cpu_temp_max": r[5], "cpu_temp_avg": r[6], "throttle_mins": mins(r[7]),
+            "cpu_busy_mins": mins(r[8]), "mem_full_mins": mins(r[9]),
+            "gpu_temp_max": r[10], "disk_temp_max": r[11], "ping_avg": r[12],
+            "net_rx": (r[13] or 0) * 10, "net_tx": (r[14] or 0) * 10,
+            "apps": [{"name": a[0], "cpu": a[1], "mem": a[2]} for a in apps],
+            "events": [{"t": e[0], "kind": e[1], "text": e[2]} for e in events],
+        }
+
+
+def health_score(summary, snap, events_info):
+    """0-100 score plus plain-language tips, from the last 24 h and the current state."""
+    score, tips = 100, []
+
+    def hit(points, tip):
+        nonlocal score
+        score -= points
+        tips.append({"points": points, "text": tip})
+
+    s = summary
+    if s["samples"]:
+        if (s["mem_avg"] or 0) >= 85:
+            hit(15, f"Memory averaged {s['mem_avg']:.0f}% in use. Close apps you don't need, or add RAM.")
+        elif s["mem_full_mins"] >= 30:
+            hit(8, f"Memory was over 90% for {s['mem_full_mins']} minutes.")
+        if (s["cpu_temp_max"] or 0) >= 95:
+            hit(15, f"The CPU reached {s['cpu_temp_max']:.0f} °C. Clean the vents and use the laptop on a hard surface.")
+        elif (s["cpu_temp_max"] or 0) >= 88:
+            hit(6, f"The CPU peaked at {s['cpu_temp_max']:.0f} °C.")
+        if s["throttle_mins"] >= 10:
+            hit(10, f"The CPU slowed itself down (throttled) for {s['throttle_mins']} minutes.")
+        if s["cpu_busy_mins"] >= 60:
+            hit(6, f"The CPU was over 90% for {s['cpu_busy_mins']} minutes. See which apps under History.")
+    t = (snap or {}).get("temps") or {}
+    for p in (snap or {}).get("partitions") or []:
+        free = p["total"] - p["used"]
+        if p["percent"] >= 90 or free < 10 * 1024 ** 3:
+            hit(12, f"Drive {p['mount'].rstrip(chr(92))} has only {free / 1024 ** 3:.0f} GB free. "
+                    f"Use Tools → Cleanup or move large files.")
+    for d in t.get("drives") or []:
+        if d.get("status") == "Critical":
+            hit(25, f"{d['name']} reports critical health. Back up your files now.")
+        elif d.get("status") == "Fair":
+            hit(8, f"{d['name']} has {d['life']:.0f}% life left.")
+    b = t.get("battery_hw")
+    if b and b.get("wear") is not None:
+        if b["wear"] >= 40:
+            hit(10, f"The battery has lost {b['wear']:.0f}% of its capacity. Consider replacing it.")
+        elif b["wear"] >= 25:
+            hit(5, f"The battery has lost {b['wear']:.0f}% of its capacity.")
+    if events_info:
+        crashes = sum(1 for e in events_info.get("events", []) if e["kind"] in ("bsod", "unexpected"))
+        if crashes:
+            hit(min(20, crashes * 7), f"{crashes} crash or unexpected shutdown(s) in the last 30 days. See Startup & events.")
+    return {"score": max(0, score), "tips": sorted(tips, key=lambda x: -x["points"])}
+
+
+# --------------------------------------------------------------------------- #
+# Throttling detection
+# --------------------------------------------------------------------------- #
+class Throttle:
+    """Heuristic: under load, the CPU's average core clock falls well below what it reached
+    under load earlier this session. Heat is blamed when the CPU is near its limit."""
+
+    def __init__(self):
+        self.ref = 0.0
+        self.hist = deque(maxlen=5)
+
+    def check(self, snap):
+        t = snap.get("temps") or {}
+        clock = t.get("cpu_clock")
+        load = snap["cpu"]
+        if not clock:
+            return {"active": False, "known": False}
+        if load >= 50:
+            self.ref = max(self.ref, clock)
+        slow = load >= 70 and self.ref > 0 and clock < 0.65 * self.ref
+        self.hist.append(slow)
+        active = sum(self.hist) >= 3  # 3 of the last 5 samples, to ignore blips
+        reason = None
+        if active:
+            hot = (t.get("cpu") or 0) >= 90 or (t.get("tjmax_dist") is not None and t["tjmax_dist"] <= 5)
+            on_bat = snap.get("battery") and not snap["battery"]["plugged"]
+            reason = "heat" if hot else "battery power saving" if on_bat else "power limit"
+        return {"active": active, "known": True, "reason": reason, "clock": clock,
+                "ref": self.ref or None, "pct": round(clock / self.ref * 100) if self.ref else None}
+
+
+# --------------------------------------------------------------------------- #
+# Alerts
+# --------------------------------------------------------------------------- #
+class Alerts:
+    COOLDOWN = 15 * 60
+
+    def __init__(self, settings, history, notify):
+        self.settings, self.history, self.notify = settings, history, notify
+        self.since = {}       # condition -> first time it was true
+        self.last_sent = {}
+        self.recent = deque(maxlen=30)
+
+    def _cond(self, key, true, hold, title, text):
+        now = time.time()
+        if not true:
+            self.since.pop(key, None)
+            return
+        start = self.since.setdefault(key, now)
+        if now - start >= hold and now - self.last_sent.get(key, 0) >= self.COOLDOWN:
+            self.last_sent[key] = now
+            item = {"t": now, "key": key, "title": title, "text": text}
+            self.recent.appendleft(item)
+            self.history.log_event("alert", f"{title}: {text}")
+            try:
+                self.notify(title, text)
+            except Exception:
+                pass
+
+    def check(self, snap):
+        a = self.settings.get("alerts")
+        if not a["enabled"]:
+            return
+        t = snap.get("temps") or {}
+        if t.get("cpu") is not None:
+            self._cond("cpu_temp", t["cpu"] >= a["cpu_temp"], 10, "CPU is very hot",
+                       f"{t['cpu']:.0f} °C. Close heavy apps and check the vents aren't blocked.")
+        top = (snap.get("procs_cpu") or [{}])[0].get("name", "an app")
+        self._cond("cpu_load", snap["cpu"] >= a["cpu_load"], a["cpu_load_mins"] * 60, "CPU maxed out",
+                   f"{snap['cpu']:.0f}% for {a['cpu_load_mins']} min. Busiest app: {top}.")
+        topm = (snap.get("procs_mem") or [{}])[0].get("name", "an app")
+        self._cond("mem", snap["mem"]["percent"] >= a["mem"], 120, "Memory almost full",
+                   f"{snap['mem']['percent']:.0f}% in use. Biggest user: {topm}.")
+        for p in snap.get("partitions") or []:
+            free = (p["total"] - p["used"]) / 1024 ** 3
+            self._cond(f"disk:{p['mount']}", free < a["disk_free_gb"], 0, "Drive almost full",
+                       f"{p['mount'].rstrip(chr(92))} has {free:.1f} GB free.")
+        b = snap.get("battery")
+        if b:
+            self._cond("battery", not b["plugged"] and b["percent"] <= a["battery_low"], 0, "Battery low",
+                       f"{b['percent']:.0f}% left. Plug in the charger.")
+        th = snap.get("throttle") or {}
+        if a["throttle"]:
+            self._cond("throttle", th.get("active"), 30, "CPU is throttling",
+                       f"Running at {th.get('pct')}% of its normal speed because of {th.get('reason')}.")
+        for d in t.get("drives") or []:
+            self._cond(f"ssd:{d['name']}", d.get("status") == "Critical", 0, "Drive health critical",
+                       f"{d['name']}: back up your files.")
+
+
+# --------------------------------------------------------------------------- #
+# Network quality: Wi-Fi details + ping to the gateway and the internet
+# --------------------------------------------------------------------------- #
+def wifi_info():
+    out = run(["netsh", "wlan", "show", "interfaces"], 8)
+    blocks, cur = [], {}
+    for line in out.splitlines():
+        m = re.match(r"\s{4}([^:]+?)\s*:\s(.*)$", line)
+        if not m:
+            continue
+        k, v = m.group(1).strip().lower(), m.group(2).strip()
+        if k == "name" and cur:
+            blocks.append(cur)
+            cur = {}
+        cur[k] = v
+    if cur:
+        blocks.append(cur)
+    w = next((b for b in blocks if b.get("state", "").lower() == "connected"), blocks[0] if blocks else None)
+    if not w:
+        return None
+    num = lambda s: float(re.sub(r"[^\d.]", "", s) or 0) if s else None
+    rx = next((v for k, v in w.items() if k.startswith("receive rate")), None)
+    tx = next((v for k, v in w.items() if k.startswith("transmit rate")), None)
+    return {"connected": w.get("state", "").lower() == "connected", "ssid": w.get("ssid"),
+            "signal": num(w.get("signal")), "rx_rate": num(rx), "tx_rate": num(tx),
+            "band": w.get("band"), "channel": w.get("channel"), "radio": w.get("radio type"),
+            "auth": w.get("authentication"), "adapter": w.get("description")}
+
+
+def default_gateway():
+    gws = re.findall(r"Default Gateway[ .]*:\s*([0-9a-fA-F:.%]+)", run(["ipconfig"], 8))
+    gws += re.findall(r"^\s+([0-9a-fA-F:.%]+)\s*$", run(["ipconfig"], 8), re.M)
+    v4 = [g for g in gws if re.fullmatch(r"\d+\.\d+\.\d+\.\d+", g)]
+    return (v4 or [g for g in gws if ":" in g] or [None])[0]
+
+
+def ping(host):
+    out = run(["ping", "-n", "1", "-w", "1500", host], 5)
+    m = re.search(r"[=<]\s*(\d+)\s*ms", out)
+    return int(m.group(1)) if m else None
+
+
+class NetQuality(threading.Thread):
+    def __init__(self, settings):
+        super().__init__(daemon=True, name="netq")
+        self.settings = settings
+        self.wifi, self.gateway = None, None
+        self.samples = {"gateway": deque(maxlen=60), "internet": deque(maxlen=60)}
+
+    def run(self):
+        n = 0
+        while True:
+            try:
+                if n % 6 == 0:
+                    self.wifi = wifi_info()
+                    self.gateway = default_gateway()
+                if self.gateway:
+                    self.samples["gateway"].append((time.time(), ping(self.gateway)))
+                host = self.settings.get("ping_host")
+                if host:
+                    self.samples["internet"].append((time.time(), ping(host)))
+            except Exception:
+                pass
+            n += 1
+            time.sleep(5)
+
+    @staticmethod
+    def _stats(dq):
+        vals = [v for _, v in dq]
+        if not vals:
+            return None
+        ok = [v for v in vals if v is not None]
+        jitter = (sum(abs(a - b) for a, b in zip(ok, ok[1:])) / (len(ok) - 1)) if len(ok) > 1 else None
+        return {"last": vals[-1], "avg": sum(ok) / len(ok) if ok else None, "jitter": jitter,
+                "loss": round((len(vals) - len(ok)) / len(vals) * 100), "count": len(vals),
+                "series": [[t, v] for t, v in dq]}
+
+    def state(self, series=False):
+        res = {"wifi": self.wifi, "gateway_ip": self.gateway, "host": self.settings.get("ping_host")}
+        for k, dq in self.samples.items():
+            st = self._stats(dq)
+            if st and not series:
+                st.pop("series")
+            res[k] = st
+        inet = res.get("internet") or res.get("gateway")
+        res["verdict"] = None if not inet else (
+            "Offline" if inet["loss"] >= 50 else
+            "Unstable" if inet["loss"] >= 5 or (inet["jitter"] or 0) > 40 else
+            "Slow" if (inet["avg"] or 0) > 150 else "Good")
+        return res
+
+
+def app_connections():
+    """Open network connections per app (Windows doesn't expose per-app bandwidth without admin tracing)."""
+    counts = {}
+    try:
+        for c in psutil.net_connections("inet"):
+            if c.pid and c.raddr:
+                counts[c.pid] = counts.get(c.pid, 0) + 1
+    except (psutil.AccessDenied, OSError):
+        pass
+    return counts
+
+
+# --------------------------------------------------------------------------- #
+# Windows events: crashes, unexpected shutdowns, app crashes, boot time
+# --------------------------------------------------------------------------- #
+_EV_CACHE = {"t": 0, "data": None}
+
+EVENTS_PS = r"""
+$since = (Get-Date).AddDays(-30)
+$out = @()
+$sys = Get-WinEvent -FilterHashtable @{LogName='System'; Id=41,6008,1001,12,7001; StartTime=$since} -ErrorAction SilentlyContinue
+foreach ($e in $sys) {
+  $out += [pscustomobject]@{ t = [int64](($e.TimeCreated.ToUniversalTime() - [datetime]'1970-01-01').TotalSeconds);
+    id = $e.Id; src = $e.ProviderName; msg = ($e.Message -split "`n")[0] }
+}
+$app = Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Application Error','Application Hang'; StartTime=$since} -MaxEvents 200 -ErrorAction SilentlyContinue
+foreach ($e in $app) {
+  $out += [pscustomobject]@{ t = [int64](($e.TimeCreated.ToUniversalTime() - [datetime]'1970-01-01').TotalSeconds);
+    id = $e.Id; src = $e.ProviderName; msg = $e.Properties[0].Value }
+}
+$out | ConvertTo-Json -Compress
+"""
+
+
+def windows_events(force=False):
+    if not force and _EV_CACHE["data"] and time.time() - _EV_CACHE["t"] < 600:
+        return _EV_CACHE["data"]
+    raw = powershell(EVENTS_PS, 60).strip()
+    try:
+        items = json.loads(raw) if raw else []
+    except ValueError:
+        items = []
+    if isinstance(items, dict):
+        items = [items]
+    events, boots, logons, app_crashes = [], [], [], {}
+    for e in items:
+        i, src = e.get("id"), e.get("src") or ""
+        if i == 12 and "Kernel-General" in src:
+            boots.append(e["t"])
+        elif i == 7001 and "Winlogon" in src:
+            logons.append(e["t"])
+        elif i == 41:
+            events.append({"t": e["t"], "kind": "unexpected", "text": "The PC restarted without shutting down "
+                           "properly (power loss, crash or forced power-off)."})
+        elif i == 6008:
+            continue  # same incident as 41, less detail
+        elif i == 1001 and "WER" in src:
+            events.append({"t": e["t"], "kind": "bsod", "text": "Blue screen (system crash)."})
+        elif src in ("Application Error", "Application Hang"):
+            name = str(e.get("msg") or "?")
+            hang = src == "Application Hang"
+            a = app_crashes.setdefault((name, hang), {"name": name, "kind": "hang" if hang else "crash",
+                                                      "count": 0, "last": 0})
+            a["count"] += 1
+            a["last"] = max(a["last"], e["t"])
+    boots.sort()
+    logons.sort()
+    boot_list = []
+    for b in boots[-10:]:
+        lg = next((x for x in logons if x >= b), None)
+        boot_list.append({"t": b, "to_logon": (lg - b) if lg and lg - b < 1800 else None})
+    data = {"events": sorted(events, key=lambda x: -x["t"]),
+            "app_crashes": sorted(app_crashes.values(), key=lambda x: -x["count"]),
+            "boots": list(reversed(boot_list)), "boot_time": psutil.boot_time()}
+    _EV_CACHE.update(t=time.time(), data=data)
+    return data
+
+
+# --------------------------------------------------------------------------- #
+# Startup apps (Run keys + Startup folders), enable/disable like Task Manager
+# --------------------------------------------------------------------------- #
+RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
+APPROVED = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved"
+
+
+def _startup_sources():
+    import winreg
+    H, M = winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE
+    return [
+        ("HKCU", H, RUN, H, APPROVED + r"\Run", "reg"),
+        ("HKLM", M, RUN, M, APPROVED + r"\Run", "reg"),
+        ("HKLM32", M, r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run", M, APPROVED + r"\Run32", "reg"),
+        ("user-folder", H, os.path.join(os.environ.get("APPDATA", ""), r"Microsoft\Windows\Start Menu\Programs\Startup"),
+         H, APPROVED + r"\StartupFolder", "dir"),
+        ("all-folder", M, os.path.join(os.environ.get("PROGRAMDATA", ""), r"Microsoft\Windows\Start Menu\Programs\StartUp"),
+         M, APPROVED + r"\StartupFolder", "dir"),
+    ]
+
+
+def _approved(winreg, root, key, name):
+    try:
+        with winreg.OpenKey(root, key) as k:
+            v, _ = winreg.QueryValueEx(k, name)
+            return not (v and v[0] & 1)  # odd first byte = disabled
+    except OSError:
+        return True
+
+
+def _exe_of(cmd):
+    cmd = os.path.expandvars(cmd or "").strip()
+    m = re.match(r'"([^"]+)"', cmd) or re.match(r"(\S+\.exe)", cmd, re.I) or re.match(r"(\S+)", cmd)
+    return m.group(1) if m else ""
+
+
+def startup_apps():
+    import winreg
+    running = {}
+    for p in psutil.process_iter(["name", "memory_info"]):
+        try:
+            n = (p.info["name"] or "").lower()
+            running[n] = running.get(n, 0) + (p.info["memory_info"].rss if p.info["memory_info"] else 0)
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            pass
+    items = []
+    for src, root, path, aroot, akey, kind in _startup_sources():
+        entries = []
+        if kind == "reg":
+            try:
+                with winreg.OpenKey(root, path) as k:
+                    i = 0
+                    while True:
+                        try:
+                            name, val, _ = winreg.EnumValue(k, i)
+                        except OSError:
+                            break
+                        entries.append((name, str(val)))
+                        i += 1
+            except OSError:
+                pass
+        elif os.path.isdir(path):
+            entries = [(f, os.path.join(path, f)) for f in os.listdir(path) if f.lower() != "desktop.ini"]
+        for name, cmd in entries:
+            exe = os.path.basename(_exe_of(cmd)).lower()
+            items.append({"id": f"{src}|{name}", "name": os.path.splitext(name)[0] if kind == "dir" else name,
+                          "command": cmd, "source": src, "enabled": _approved(winreg, aroot, akey, name),
+                          "all_users": src not in ("HKCU", "user-folder"),
+                          "running": exe in running, "mem": running.get(exe)})
+    return sorted(items, key=lambda x: (not x["enabled"], x["name"].lower()))
+
+
+def set_startup(item_id, enabled):
+    import winreg
+    src, _, name = item_id.partition("|")
+    s = next((x for x in _startup_sources() if x[0] == src), None)
+    if not s:
+        return False, "Unknown startup entry."
+    _, _, _, aroot, akey, _ = s
+    data = bytes([2 if enabled else 3]) + bytes(3) + (bytes(8) if enabled else
+                                                    int(time.time() * 1e7 + 116444736000000000).to_bytes(8, "little"))
+    try:
+        with winreg.CreateKeyEx(aroot, akey, 0, winreg.KEY_SET_VALUE) as k:
+            winreg.SetValueEx(k, name, 0, winreg.REG_BINARY, data)
+        return True, None
+    except PermissionError:
+        return False, "This entry is for all users, so changing it needs administrator rights. Use Task Manager → Startup apps."
+    except OSError as e:
+        return False, str(e)
+
+
+# --------------------------------------------------------------------------- #
+# End task
+# --------------------------------------------------------------------------- #
+PROTECTED = {"system", "registry", "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "services.exe",
+             "lsass.exe", "svchost.exe", "dwm.exe", "fontdrvhost.exe", "memcompression", "secure system",
+             "librehardwaremonitor.exe"}
+
+
+def end_task(pid):
+    if not isinstance(pid, int) or pid <= 4 or pid == os.getpid():
+        return False, "This process can't be ended from PerfMon."
+    try:
+        p = psutil.Process(pid)
+        name = p.name()
+        if name.lower() in PROTECTED or pid in {c.pid for c in psutil.Process(os.getpid()).children(True)}:
+            return False, f"{name} is part of Windows or PerfMon and can't be ended here."
+        p.terminate()
+        try:
+            p.wait(3)
+        except psutil.TimeoutExpired:
+            p.kill()
+        return True, f"{name} was ended."
+    except psutil.NoSuchProcess:
+        return True, "The process had already exited."
+    except psutil.AccessDenied:
+        return False, "Windows denied access. This app runs as administrator; end it from Task Manager."
+
+
+# --------------------------------------------------------------------------- #
+# Cleanup: temp folders, crash dumps, Recycle Bin
+# --------------------------------------------------------------------------- #
+class _SHQUERYRBINFO(ctypes.Structure):
+    _fields_ = [("cbSize", ctypes.c_ulong), ("i64Size", ctypes.c_int64), ("i64NumItems", ctypes.c_int64)]
+
+
+def recycle_bin_size():
+    info = _SHQUERYRBINFO(ctypes.sizeof(_SHQUERYRBINFO), 0, 0)
+    try:
+        if ctypes.windll.shell32.SHQueryRecycleBinW(None, ctypes.byref(info)) == 0:
+            return info.i64Size, info.i64NumItems
+    except (AttributeError, OSError):
+        pass
+    return 0, 0
+
+
+def _clean_targets():
+    la = Path(os.environ.get("LOCALAPPDATA", ""))
+    return [
+        ("temp", "Your temporary files", Path(os.environ.get("TEMP", la / "Temp"))),
+        ("wintemp", "Windows temporary files", Path(os.environ.get("SystemRoot", r"C:\Windows")) / "Temp"),
+        ("dumps", "App crash dumps", la / "CrashDumps"),
+        ("wer", "Windows error reports", la / "Microsoft" / "Windows" / "WER"),
+        ("thumbs", "Thumbnail cache", la / "Microsoft" / "Windows" / "Explorer"),
+    ]
+
+
+def _files(root, kind, min_age):
+    now = time.time()
+    for dp, dns, fns in os.walk(root, onerror=lambda e: None):
+        for fn in fns:
+            if kind == "thumbs" and not fn.lower().startswith(("thumbcache_", "iconcache_")):
+                continue
+            p = os.path.join(dp, fn)
+            try:
+                st = os.stat(p, follow_symlinks=False)
+                if now - st.st_mtime >= min_age:
+                    yield p, st.st_size
+            except OSError:
+                pass
+
+
+class Cleanup:
+    """Scans in the background (a big Temp folder can take a while) and reports progress."""
+    state = {"running": False, "items": [], "done_at": None, "result": None}
+    lock = threading.Lock()
+
+    @classmethod
+    def start_scan(cls):
+        with cls.lock:
+            if cls.state["running"]:
+                return False
+            cls.state = {"running": True, "items": [], "done_at": None, "result": cls.state.get("result")}
+        threading.Thread(target=cls._scan, daemon=True).start()
+        return True
+
+    @classmethod
+    def _scan(cls):
+        st = cls.state
+        try:
+            for key, label, root in _clean_targets():
+                item = {"key": key, "label": label, "path": str(root), "size": 0, "files": 0}
+                st["items"].append(item)
+                if root.is_dir():
+                    for _, s in _files(root, key, 86400):
+                        item["size"] += s
+                        item["files"] += 1
+            rb, rn = recycle_bin_size()
+            st["items"].append({"key": "recycle", "label": "Recycle Bin", "path": None, "size": rb, "files": rn})
+        finally:
+            st["running"] = False
+            st["done_at"] = time.time()
+
+
+def cleanup_run(keys):
+    freed, failed = 0, 0
+    for key, _, root in _clean_targets():
+        if key not in keys or not root.is_dir():
+            continue
+        for p, s in list(_files(root, key, 86400)):  # only files untouched for a day
+            try:
+                os.remove(p)
+                freed += s
+            except OSError:
+                failed += 1  # in use or protected
+    if "recycle" in keys:
+        before, _ = recycle_bin_size()
+        # SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND
+        try:
+            ctypes.windll.shell32.SHEmptyRecycleBinW(None, None, 0x7)
+        except (AttributeError, OSError):
+            pass
+        freed += before - recycle_bin_size()[0]
+    return {"freed": freed, "skipped": failed}
+
+
+# --------------------------------------------------------------------------- #
+# Large files finder (background scan of the user's folders)
+# --------------------------------------------------------------------------- #
+class LargeFiles:
+    state = {"running": False, "scanned": 0, "files": [], "folders": [], "root": None, "done_at": None}
+    lock = threading.Lock()
+    MIN = 50 * 1024 * 1024
+
+    @classmethod
+    def start(cls):
+        with cls.lock:
+            if cls.state["running"]:
+                return False
+            cls.state = {"running": True, "scanned": 0, "files": [], "folders": [],
+                         "root": str(Path.home()), "done_at": None}
+        threading.Thread(target=cls._scan, daemon=True).start()
+        return True
+
+    @classmethod
+    def _scan(cls):
+        st, root = cls.state, Path.home()
+        heap, folders = [], {}
+        try:
+            for top in root.iterdir():
+                total = 0
+                stack = [top]
+                while stack:
+                    cur = stack.pop()
+                    try:
+                        if cur.is_symlink():
+                            continue
+                        if cur.is_file():
+                            s = cur.stat().st_size
+                            total += s
+                            st["scanned"] += 1
+                            if s >= cls.MIN:
+                                item = (s, str(cur))
+                                heapq.heappush(heap, item) if len(heap) < 60 else heapq.heappushpop(heap, item)
+                            continue
+                        with os.scandir(cur) as it:
+                            for e in it:
+                                try:
+                                    if e.is_symlink() or (e.is_dir(follow_symlinks=False) and
+                                                          e.stat(follow_symlinks=False).st_file_attributes & 0x400):
+                                        continue  # junction / reparse point
+                                    if e.is_dir(follow_symlinks=False):
+                                        stack.append(Path(e.path))
+                                    elif e.is_file(follow_symlinks=False):
+                                        s = e.stat(follow_symlinks=False).st_size
+                                        total += s
+                                        st["scanned"] += 1
+                                        if s >= cls.MIN:
+                                            item = (s, e.path)
+                                            heapq.heappush(heap, item) if len(heap) < 60 else heapq.heappushpop(heap, item)
+                                except OSError:
+                                    pass
+                    except OSError:
+                        pass
+                folders[top.name] = total
+                st["folders"] = sorted(({"name": k, "size": v} for k, v in folders.items()), key=lambda x: -x["size"])
+                st["files"] = [{"path": p, "size": s, "name": os.path.basename(p)}
+                               for s, p in sorted(heap, reverse=True)]
+        finally:
+            st["running"] = False
+            st["done_at"] = time.time()
+
+    @classmethod
+    def can_reveal(cls, path):
+        try:
+            p = Path(path).resolve()
+            return p.is_file() and Path.home().resolve() in p.parents
+        except OSError:
+            return False
+
+
+# --------------------------------------------------------------------------- #
+# Power plans
+# --------------------------------------------------------------------------- #
+GUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+
+
+def power_plans():
+    plans = []
+    for line in run(["powercfg", "/list"], 10).splitlines():
+        m = re.search(rf"({GUID})\s+\((.*)\)\s*(\*)?", line)
+        if m:
+            plans.append({"guid": m.group(1).lower(), "name": m.group(2), "active": bool(m.group(3))})
+    return plans
+
+
+def set_power_plan(guid):
+    if not any(p["guid"] == str(guid).lower() for p in power_plans()):
+        return False
+    run(["powercfg", "/setactive", guid], 10)
+    return any(p["active"] and p["guid"] == guid.lower() for p in power_plans())
+
+
+# --------------------------------------------------------------------------- #
+# Stress test (cooling / stability)
+# --------------------------------------------------------------------------- #
+def _burn(seconds):
+    block = os.urandom(65536)
+    end = time.perf_counter() + seconds
+    while time.perf_counter() < end:
+        hashlib.sha256(block).digest()
+    return True
+
+
+class Stress:
+    lock = threading.Lock()
+    state = {"running": False, "minutes": 0, "elapsed": 0, "samples": [], "result": None,
+             "error": None, "stopped": False}
+    SAFETY_C = 100
+
+    @classmethod
+    def start(cls, minutes, get_snap, busy):
+        minutes = max(1, min(30, int(minutes)))
+        with cls.lock:
+            if cls.state["running"] or busy():
+                return False
+            cls.state = {"running": True, "minutes": minutes, "elapsed": 0, "samples": [], "result": None,
+                         "error": None, "stopped": False}
+        threading.Thread(target=cls._run, args=(minutes, get_snap), daemon=True).start()
+        return True
+
+    @classmethod
+    def stop(cls):
+        cls.state["stopped"] = True
+
+    @classmethod
+    def _run(cls, minutes, get_snap):
+        import multiprocessing as mp
+        st = cls.state
+        n = psutil.cpu_count() or 1
+        t0, end = time.time(), time.time() + minutes * 60
+        abort = None
+        try:
+            with mp.Pool(n) as pool:
+                while time.time() < end and not st["stopped"]:
+                    job = pool.map_async(_burn, [2.0] * n)
+                    while not job.ready():
+                        time.sleep(0.5)
+                    s = get_snap() or {}
+                    t = s.get("temps") or {}
+                    th = s.get("throttle") or {}
+                    st["samples"].append({"t": round(time.time() - t0), "cpu": s.get("cpu"), "temp": t.get("cpu"),
+                                          "clock": t.get("cpu_clock") or s.get("freq"),
+                                          "power": (t.get("power") or {}).get("cpu"), "throttle": th.get("active")})
+                    st["elapsed"] = time.time() - t0
+                    if (t.get("cpu") or 0) >= cls.SAFETY_C:
+                        abort = f"Stopped early: the CPU reached {t['cpu']:.0f} °C."
+                        break
+        except Exception as e:
+            st["error"] = str(e)
+        sm = st["samples"]
+        temps = [x["temp"] for x in sm if x["temp"] is not None]
+        clocks = [x["clock"] for x in sm if x["clock"]]
+        first = clocks[: max(1, len(clocks) // 6)]
+        last = clocks[-max(1, len(clocks) // 3):]
+        drop = (1 - (sum(last) / len(last)) / (sum(first) / len(first))) * 100 if clocks else None
+        thr = sum(1 for x in sm if x["throttle"])
+        peak = max(temps) if temps else None
+        verdict = ("Overheating" if abort or (peak or 0) >= 98 else
+                   "Throttles under sustained load" if (drop or 0) >= 20 or thr >= max(3, len(sm) // 5) else
+                   "Cooling is fine")
+        st["result"] = {"peak_temp": peak, "avg_temp": sum(temps[-len(last):]) / len(temps[-len(last):]) if temps else None,
+                        "clock_start": sum(first) / len(first) if clocks else None,
+                        "clock_end": sum(last) / len(last) if clocks else None,
+                        "clock_drop": drop, "throttled_s": thr * 2, "seconds": round(time.time() - t0),
+                        "verdict": verdict, "note": abort or ("Stopped by you." if st["stopped"] else None)}
+        st["running"] = False
+
+
+# --------------------------------------------------------------------------- #
+# Exports: CSV of history, HTML system report (print to PDF from the browser)
+# --------------------------------------------------------------------------- #
+def export_csv(history, hours):
+    path = downloads_dir() / f"PerfMon-history-{time.strftime('%Y%m%d-%H%M')}.csv"
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["time", *COLS])
+        for r in history.rows(hours):
+            w.writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(r[0])),
+                        *["" if v is None else round(v, 2) for v in r[1:]]])
+    return path
+
+
+def export_report(info, snap, summary, health, events, bench):
+    e = html.escape
+    t = (snap or {}).get("temps") or {}
+    gb = lambda b: f"{b / 1024 ** 3:.1f} GB"
+    rows = lambda pairs: "".join(f"<tr><th>{e(str(k))}</th><td>{e(str(v))}</td></tr>" for k, v in pairs if v not in (None, ""))
+    f1 = lambda v, u="": "–" if v is None else f"{v:.0f}{u}"
+    sections = [("This PC", rows([("Computer", info["hostname"]), ("Windows", info["os"]), ("Processor", info["cpu"]),
+                                 ("Cores / threads", f"{info['physical_cores']} / {info['logical_cores']}"),
+                                 ("Memory", gb(info["ram_total"])), ("PerfMon", info["version"])]))]
+    sections.append(("Health score", f"<p class='score'>{health['score']}<small>/100</small></p><ul>"
+                     + "".join(f"<li>{e(x['text'])}</li>" for x in health["tips"]) + "</ul>"
+                     if health["tips"] else f"<p class='score'>{health['score']}<small>/100</small></p><p>No problems found.</p>"))
+    s = summary
+    sections.append(("Last 24 hours", rows([("Data covered", f"{s['covered_mins'] // 60} h {s['covered_mins'] % 60} min"),
+                                           ("CPU average / peak", f"{f1(s['cpu_avg'], '%')} / {f1(s['cpu_max'], '%')}"),
+                                           ("Memory average / peak", f"{f1(s['mem_avg'], '%')} / {f1(s['mem_max'], '%')}"),
+                                           ("CPU temperature average / peak", f"{f1(s['cpu_temp_avg'], ' °C')} / {f1(s['cpu_temp_max'], ' °C')}"),
+                                           ("Minutes throttled", s["throttle_mins"]),
+                                           ("Busiest apps", ", ".join(a["name"] for a in s["apps"][:5]))])))
+    parts = "".join(f"<tr><th>{e(p['mount'])}</th><td>{gb(p['total'] - p['used'])} free of {gb(p['total'])}</td></tr>"
+                    for p in (snap or {}).get("partitions") or [])
+    drives = "".join(f"<tr><th>{e(d['name'])}</th><td>{e(d.get('status') or '–')} · life {f1(d.get('life'), '%')} · "
+                     f"{f1(d.get('hours'))} hours on · {f1(d.get('written_gb'))} GB written</td></tr>" for d in t.get("drives") or [])
+    sections.append(("Storage", parts + drives))
+    b = t.get("battery_hw")
+    if b:
+        sections.append(("Battery", rows([("Model", b["name"]), ("Wear", f1(b.get("wear"), "%")),
+                                          ("Capacity now / new", f"{(b.get('full') or 0) / 1000:.1f} / {(b.get('design') or 0) / 1000:.1f} Wh")])))
+    if t.get("gpus"):
+        sections.append(("Graphics", rows([(g["name"], "integrated" if g.get("integrated") else "dedicated") for g in t["gpus"]])))
+    if bench:
+        r = bench[-1]
+        sections.append(("Latest benchmark", rows([("Score", r.get("score")), ("Date", time.strftime("%Y-%m-%d", time.localtime(r["t"])))])))
+    if events:
+        sections.append(("Crashes and shutdowns (30 days)",
+                         "".join(f"<tr><th>{time.strftime('%Y-%m-%d %H:%M', time.localtime(x['t']))}</th><td>{e(x['text'])}</td></tr>"
+                                 for x in events.get("events", [])[:15]) or "<p>None.</p>"))
+    body = "".join(f"<section><h2>{e(h)}</h2>{'<table>' + c + '</table>' if c.startswith('<tr') else c}</section>" for h, c in sections)
+    doc = f"""<!doctype html><html><head><meta charset="utf-8"><title>PerfMon report – {e(info['hostname'])}</title>
+<style>body{{font:14px 'Segoe UI',system-ui,sans-serif;color:#111;max-width:860px;margin:32px auto;padding:0 20px}}
+h1{{margin:0}}.sub{{color:#666;margin:4px 0 24px}}section{{border:1px solid #ddd;border-radius:10px;padding:14px 18px;margin:0 0 14px;break-inside:avoid}}
+h2{{font-size:16px;margin:0 0 10px}}table{{border-collapse:collapse;width:100%}}th{{text-align:left;font-weight:500;color:#555;width:38%;padding:4px 8px 4px 0;vertical-align:top}}
+td{{padding:4px 0}}.score{{font-size:40px;font-weight:700;margin:0}}.score small{{font-size:16px;color:#777}}
+.print{{position:fixed;top:16px;right:16px;padding:8px 14px;border-radius:8px;border:0;background:#2a6ff0;color:#fff;cursor:pointer}}
+@media print{{.print{{display:none}}}}</style></head><body>
+<button class="print" onclick="print()">Print / Save as PDF</button>
+<h1>PerfMon system report</h1><p class="sub">{e(info['hostname'])} · {time.strftime('%d %B %Y, %H:%M')}</p>{body}</body></html>"""
+    path = downloads_dir() / f"PerfMon-report-{time.strftime('%Y%m%d-%H%M')}.html"
+    path.write_text(doc, encoding="utf-8")
+    return path
+
+
+# --------------------------------------------------------------------------- #
+# Remote view (read-only, token-protected) and other PCs
+# --------------------------------------------------------------------------- #
+def lan_ips():
+    ips = []
+    for name, addrs in psutil.net_if_addrs().items():
+        stats = psutil.net_if_stats().get(name)
+        if not stats or not stats.isup or name.lower().startswith(("vethernet", "loopback", "bluetooth")):
+            continue
+        for a in addrs:
+            if a.family == socket.AF_INET and not a.address.startswith(("127.", "169.254.")):
+                ips.append(a.address)
+    return ips
+
+
+def token_ok(given, expected):
+    return bool(given) and bool(expected) and hmac.compare_digest(str(given), str(expected))
+
+
+def peer_summary(snap, info, health):
+    t = (snap or {}).get("temps") or {}
+    b = (snap or {}).get("battery")
+    return {"host": info["hostname"], "cpu_name": info["cpu"], "version": info["version"],
+            "cpu": snap["cpu"] if snap else None, "mem": snap["mem"]["percent"] if snap else None,
+            "temp": t.get("cpu"), "battery": b and {"percent": b["percent"], "plugged": b["plugged"]},
+            "uptime": snap.get("uptime") if snap else None, "health": health and health["score"],
+            "disk": [{"mount": p["mount"], "percent": p["percent"]} for p in (snap or {}).get("partitions") or []][:3]}
+
+
+def normalize_peer_url(url):
+    """Accept the URL shown on the other PC's Settings page: http://IP:PORT/?token=..."""
+    u = urllib.parse.urlparse(url.strip())
+    if u.scheme not in ("http", "https") or not u.hostname:
+        return None
+    token = urllib.parse.parse_qs(u.query).get("token", [""])[0]
+    if not token:
+        return None
+    return f"{u.scheme}://{u.netloc}/api/peer?token={urllib.parse.quote(token)}", f"{u.scheme}://{u.netloc}/?token={urllib.parse.quote(token)}"
+
+
+def fetch_peer(api_url):
+    try:
+        with urllib.request.urlopen(api_url, timeout=4) as r:
+            return {"ok": True, **json.loads(r.read().decode("utf-8"))}
+    except Exception as e:
+        return {"ok": False, "error": e.__class__.__name__}

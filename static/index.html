@@ -45,7 +45,7 @@ body {
 ::-webkit-scrollbar { width: 10px; } ::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 10px; border: 3px solid transparent; background-clip: padding-box; }
 
 /* ---------- sidebar ---------- */
-aside { height: 100vh; display: flex; flex-direction: column; padding: 22px 14px; border-right: 1px solid var(--line);
+aside { height: 100vh; display: flex; flex-direction: column; padding: 22px 14px; overflow-y: auto; border-right: 1px solid var(--line);
   background: linear-gradient(180deg, rgba(255,255,255,.02), transparent); }
 .brand { display: flex; align-items: center; gap: 11px; padding: 0 8px 22px; }
 .logo { width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center;
@@ -53,7 +53,7 @@ aside { height: 100vh; display: flex; flex-direction: column; padding: 22px 14px
 .brand b { font-size: 16px; letter-spacing: .2px; display: block; }
 .brand small { color: var(--ink-2); font-size: 11.5px; }
 nav { display: flex; flex-direction: column; gap: 3px; }
-nav a { display: flex; align-items: center; gap: 11px; padding: 9px 12px; border-radius: 10px; color: var(--ink-2);
+nav a { display: flex; align-items: center; gap: 11px; padding: 7px 12px; border-radius: 10px; color: var(--ink-2);
   text-decoration: none; font-weight: 500; cursor: pointer; transition: background .15s, color .15s; position: relative; }
 nav a:hover { background: var(--panel-hi); color: var(--ink); }
 nav a.on { background: var(--panel-hi); color: var(--ink); }
@@ -232,6 +232,56 @@ main { display: flex; flex-direction: column; }
 .kv { display: grid; grid-template-columns: 160px 1fr; gap: 10px 16px; }
 .kv dt { color: var(--ink-2); } .kv dd { margin: 0; font-weight: 500; overflow-wrap: anywhere; }
 .empty { color: var(--ink-2); padding: 18px 0; text-align: center; }
+.sub-h { font-size: 16px; font-weight: 650; margin: 26px 0 12px; }
+.hw-split { display: flex; gap: 22px; flex-wrap: wrap; align-items: center; }
+.hw-split > .gauge-card { flex: 1 1 260px; }
+.hw-split > .kv { flex: 1 1 220px; grid-template-columns: 130px 1fr; }
+.health-meter { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--ink-2); margin-top: 4px; }
+.health-meter b { color: var(--ink); }
+
+/* forms */
+input[type=text], input[type=number], select { font: inherit; color: var(--ink); background: var(--panel-hi); border: 1px solid var(--line);
+  border-radius: 10px; padding: 7px 10px; outline: none; }
+input[type=number] { width: 78px; }
+input:focus, select:focus { border-color: var(--acc-a); }
+.form { display: grid; grid-template-columns: 1fr auto; gap: 12px 16px; align-items: center; }
+.form > label { color: var(--ink-2); }
+.form small { display: block; color: var(--ink-3); font-size: 11.5px; }
+.switch { position: relative; width: 40px; height: 22px; flex: none; display: inline-block; }
+.switch input { opacity: 0; width: 0; height: 0; }
+.switch i { position: absolute; inset: 0; border-radius: 99px; background: var(--track); border: 1px solid var(--line-2); cursor: pointer; transition: .2s; }
+.switch i::after { content: ""; position: absolute; width: 16px; height: 16px; left: 2px; top: 2px; border-radius: 50%; background: var(--ink-2); transition: .2s; }
+.switch input:checked + i { background: var(--acc-a); border-color: var(--acc-a); }
+.switch input:checked + i::after { transform: translateX(18px); background: #fff; }
+button.small { padding: 4px 10px; font-size: 12px; border-radius: 8px; }
+button.danger:hover { border-color: var(--crit); color: var(--crit); }
+.list { display: flex; flex-direction: column; }
+.list .li { display: flex; gap: 12px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.list .li:last-child { border-bottom: 0; }
+.list .li .grow { flex: 1; min-width: 0; }
+.list .li .t { font-size: 12px; color: var(--ink-3); }
+.ellip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note { color: var(--ink-3); font-size: 12px; margin-top: 10px; }
+.banner { display: flex; gap: 12px; align-items: center; border-left: 3px solid var(--c, var(--warn)); }
+.banner b { display: block; }
+.tips { margin: 8px 0 0; padding-left: 18px; color: var(--ink-2); }
+.tips li { margin: 4px 0; }
+.peer .big { font-size: 22px; font-weight: 650; }
+.mono { font-family: Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
+
+/* read-only remote view */
+body.remote [data-local], body.remote .act { display: none !important; }
+
+/* mini overlay window */
+#miniView { display: none; }
+body.mini { display: block; overflow: hidden; background: var(--bg); }
+body.mini aside, body.mini main { display: none; }
+body.mini #miniView { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 12px; height: 100vh; -webkit-app-region: drag; }
+#miniView .m { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; }
+#miniView .m span { font-size: 11px; color: var(--ink-2); display: block; }
+#miniView .m b { font-size: 20px; font-variant-numeric: tabular-nums; }
+#miniView .m i { display: block; height: 4px; border-radius: 2px; background: var(--track); margin-top: 4px; overflow: hidden; }
+#miniView .m i em { display: block; height: 100%; background: var(--c, var(--acc-a)); }
 </style>
 </head>
 <body>
@@ -253,9 +303,16 @@ main { display: flex; flex-direction: column; }
     <a data-page="overview" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>Overview</a>
     <a data-page="processes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Processes</a>
     <a data-page="thermals"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 14.8V5a2 2 0 1 0-4 0v9.8a4 4 0 1 0 4 0z"/><path d="M12 11v6"/></svg>Thermals</a>
+    <a data-page="hardware"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M10 10h4v4h-4zM9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>Hardware</a>
     <a data-page="storage"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>Storage</a>
-    <a data-page="benchmark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 14l4-4"/><path d="M3.5 18a9 9 0 1 1 17 0"/></svg>Benchmark</a>
+    <a data-page="network"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M2 9a15 15 0 0 1 20 0"/><circle cx="12" cy="19.5" r="1"/></svg>Network</a>
+    <a data-page="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg>History</a>
+    <a data-page="startup" data-local><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2v10"/><path d="M5.6 6.6a8 8 0 1 0 12.8 0"/></svg>Startup &amp; events</a>
+    <a data-page="tools" data-local><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/></svg>Tools</a>
+    <a data-page="benchmark" data-local><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 14l4-4"/><path d="M3.5 18a9 9 0 1 1 17 0"/></svg>Benchmark</a>
     <a data-page="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System</a>
+    <a data-page="pcs" data-local><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="4" width="13" height="10" rx="2"/><path d="M6 18h5M8.5 14v4"/><rect x="17" y="8" width="5" height="12" rx="1"/></svg>Other PCs</a>
+    <a data-page="settings" data-local><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>Settings</a>
   </nav>
   <div class="side-foot">
     <button class="upd-pill" id="updPill" hidden data-goto="system"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg><span id="updPillText">Update available</span></button>
@@ -275,6 +332,7 @@ main { display: flex; flex-direction: column; }
       <span class="badge" id="healthBadge" style="font-size:12.5px;padding:6px 12px;margin:0">Checking…</span>
     </div>
     <div class="grid">
+      <div class="card c12 banner" id="alertBanner" hidden></div>
       <div class="card c3 gauge-card" id="gCpu"></div>
       <div class="card c3 gauge-card" id="gMem"></div>
       <div class="card c3 gauge-card" id="gThird"></div>
@@ -348,11 +406,12 @@ main { display: flex; flex-direction: column; }
     <div class="page-head"><div><h1>Processes</h1><p id="procMeta">–</p></div></div>
     <div class="card">
       <div class="toolbar">
-        <div class="seg" id="procSeg"><button class="on" data-sort="cpu">By CPU</button><button data-sort="mem">By memory</button></div>
+        <div class="seg" id="procSeg"><button class="on" data-sort="cpu">By CPU</button><button data-sort="mem">By memory</button><button data-sort="io">By disk &amp; network I/O</button><button data-sort="net">Online</button></div>
         <input type="search" id="procSearch" placeholder="Filter by name…">
       </div>
-      <table><thead><tr><th>Name</th><th class="n">PID</th><th class="n">CPU</th><th class="n">Memory</th></tr></thead>
+      <table><thead><tr><th>Name</th><th class="n">PID</th><th class="n">CPU</th><th class="n">Memory</th><th class="n">I/O</th><th class="n">Connections</th><th class="act"></th></tr></thead>
         <tbody id="procs"></tbody></table>
+      <p class="note">I/O is the disk and network data each app reads and writes per second; Windows reports the two together per app. Connections counts the app's open internet connections.</p>
     </div>
   </section>
 
@@ -384,10 +443,44 @@ main { display: flex; flex-direction: column; }
     </div>
   </section>
 
+  <!-- HARDWARE -->
+  <section class="page" id="p-hardware">
+    <div class="page-head">
+      <div><h1>Hardware</h1><p>Graphics, power draw and battery health · from LibreHardwareMonitor</p></div>
+    </div>
+    <div class="card hw-off" hidden style="margin-bottom:16px"><div class="empty" style="text-align:left">
+      These readings come from LibreHardwareMonitor. Turn on temperature monitoring on the
+      <a style="cursor:pointer" data-goto="thermals"><b>Thermals</b></a> page to see them.</div></div>
+    <div class="grid">
+      <div class="c12 grid" id="gpuCards" style="margin:0"></div>
+      <div class="card c8 hw-on" hidden>
+        <div class="card-h"><h3>Power draw</h3><span class="muted">watts · last 3 minutes</span></div>
+        <div class="stats" id="powerStats"></div>
+        <div class="chart tall" id="cPower"></div>
+      </div>
+      <div class="card c4 hw-on" hidden id="batCard">
+        <div class="card-h"><h3>Battery health</h3><span class="chip" id="batBadge">–</span></div>
+        <div class="gauge-card" id="gBatHealth" style="margin-bottom:10px"></div>
+        <dl class="kv" id="batInfo"></dl>
+      </div>
+      <div class="card c4 hw-on" hidden>
+        <div class="card-h"><h3>CPU speed &amp; throttling</h3><span class="chip" id="thrChip">–</span></div>
+        <div class="stats" id="thrStats"></div>
+        <p class="note" id="thrNote"></p>
+      </div>
+      <div class="card c8 hw-on" hidden>
+        <div class="card-h"><h3>Fans &amp; voltages</h3><span class="muted" id="fvMeta">–</span></div>
+        <table><thead><tr><th>Sensor</th><th>Hardware</th><th class="n">Now</th></tr></thead><tbody id="fvRows"></tbody></table>
+      </div>
+    </div>
+  </section>
+
   <!-- STORAGE -->
   <section class="page" id="p-storage">
-    <div class="page-head"><div><h1>Storage</h1><p>Space used on each drive</p></div></div>
+    <div class="page-head"><div><h1>Storage</h1><p>Space used and health of each drive</p></div></div>
     <div class="drives" id="drives"></div>
+    <h2 class="sub-h" id="healthHead" hidden>Drive health</h2>
+    <div class="grid" id="driveHealth"></div>
   </section>
 
   <!-- BENCHMARK -->
@@ -418,7 +511,7 @@ main { display: flex; flex-direction: column; }
   <section class="page" id="p-system">
     <div class="page-head"><div><h1>System</h1><p>Hardware and software details</p></div></div>
     <div class="grid">
-      <div class="card c12" id="updCard">
+      <div class="card c12 act" id="updCard">
         <div class="upd">
           <div class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg></div>
           <div class="txt"><b id="updTitle">Updates</b><p id="updText">Checking for updates…</p>
@@ -435,8 +528,141 @@ main { display: flex; flex-direction: column; }
     </div>
   </section>
 
+  <!-- NETWORK -->
+  <section class="page" id="p-network">
+    <div class="page-head">
+      <div><h1>Network</h1><p>Wi-Fi, connection quality and which apps are online</p></div>
+      <span class="badge" id="netBadge" style="font-size:12.5px;padding:6px 12px;margin:0">Measuring…</span>
+    </div>
+    <div class="grid">
+      <div class="card c4"><div class="card-h"><h3>Wi-Fi</h3><span class="muted" id="wifiSsid">–</span></div>
+        <div id="wifiSignal"></div><dl class="kv" id="wifiKv" style="margin-top:14px;grid-template-columns:120px 1fr"></dl></div>
+      <div class="card c8"><div class="card-h"><h3>Connection quality</h3><span class="muted" id="pingMeta">ping every 5 s · last 5 minutes</span></div>
+        <div class="stats" id="pingStats"></div><div class="chart" id="cPing"></div></div>
+      <div class="card c6"><div class="card-h"><h3>Apps using the internet</h3><span class="muted">open connections</span></div>
+        <div class="list" id="netApps"></div></div>
+      <div class="card c6"><div class="card-h"><h3>Most disk &amp; network I/O</h3><span class="muted">read / write per second</span></div>
+        <div class="list" id="ioApps"></div></div>
+    </div>
+  </section>
+
+  <!-- HISTORY -->
+  <section class="page" id="p-history">
+    <div class="page-head">
+      <div><h1>History</h1><p id="histSub">Saved every 10 seconds, kept for 7 days</p></div>
+      <div class="seg" id="rangeSeg"><button data-h="1">1 hour</button><button class="on" data-h="24">24 hours</button><button data-h="168">7 days</button><button data-h="720">30 days</button></div>
+    </div>
+    <div class="grid">
+      <div class="card c4"><div class="card-h"><h3>Health score</h3><span class="muted">last 24 hours</span></div>
+        <div class="gauge-card" id="gHealth"></div><ul class="tips" id="healthTips"></ul></div>
+      <div class="card c8"><div class="card-h"><h3>Summary</h3><span class="muted" id="sumMeta">–</span></div>
+        <div class="stats" id="sumStats" style="row-gap:16px"></div></div>
+      <div class="card c12"><div class="card-h"><h3>CPU &amp; memory</h3><span class="muted">% in use · CPU throttling shown in orange</span></div>
+        <div class="chart tall" id="cHCpu"></div></div>
+      <div class="card c6"><div class="card-h"><h3>Temperatures</h3><span class="muted">peak per interval</span></div><div class="chart" id="cHTemp"></div></div>
+      <div class="card c6"><div class="card-h"><h3>Battery &amp; power</h3><span class="muted">charge % · CPU watts</span></div><div class="chart" id="cHBat"></div></div>
+      <div class="card c6"><div class="card-h"><h3>Hungriest apps</h3><span class="muted">average CPU over the period</span></div><div class="list" id="sumApps"></div></div>
+      <div class="card c6"><div class="card-h"><h3>Alerts &amp; activity</h3><span class="muted" id="sumEvMeta"></span></div><div class="list" id="sumEvents"></div></div>
+    </div>
+  </section>
+
+  <!-- STARTUP & EVENTS -->
+  <section class="page" id="p-startup">
+    <div class="page-head"><div><h1>Startup &amp; events</h1><p>What starts with Windows, how long startup takes, and recent crashes</p></div>
+      <button id="evRefresh" class="act">Refresh</button></div>
+    <div class="grid">
+      <div class="card c4"><div class="card-h"><h3>Startup time</h3><span class="muted">power on → sign-in screen</span></div>
+        <div class="stats" id="bootStats"></div><div class="list" id="bootList"></div></div>
+      <div class="card c8"><div class="card-h"><h3>Startup apps</h3><span class="muted" id="suMeta">–</span></div>
+        <table><thead><tr><th>App</th><th>For</th><th class="n">Running now</th><th class="n">Starts with Windows</th></tr></thead><tbody id="suRows"></tbody></table>
+        <p class="note" id="suMsg">Turning an app off here works like Task Manager: it stays installed but no longer starts when you sign in.</p></div>
+      <div class="card c6"><div class="card-h"><h3>Crashes &amp; unexpected shutdowns</h3><span class="muted">last 30 days</span></div><div class="list" id="evList"></div></div>
+      <div class="card c6"><div class="card-h"><h3>Apps that crashed or froze</h3><span class="muted">last 30 days</span></div>
+        <table><thead><tr><th>App</th><th>What</th><th class="n">Times</th><th class="n">Last</th></tr></thead><tbody id="crashRows"></tbody></table></div>
+    </div>
+  </section>
+
+  <!-- TOOLS -->
+  <section class="page" id="p-tools">
+    <div class="page-head"><div><h1>Tools</h1><p>Free up space, tune power, test cooling and export reports</p></div></div>
+    <div class="grid">
+      <div class="card c6"><div class="card-h"><h3>Cleanup</h3><span class="muted" id="clMeta">–</span></div>
+        <div class="list" id="clList"></div>
+        <div class="toolbar" style="margin:12px 0 0"><button id="clScan">Scan again</button><button class="cta" id="clRun" disabled>Clean selected</button></div>
+        <p class="note" id="clMsg">Only files untouched for at least a day are removed. Files in use are skipped.</p></div>
+      <div class="card c6"><div class="card-h"><h3>Power plan</h3><span class="muted">Windows power mode</span></div>
+        <div class="list" id="ppList"></div>
+        <p class="note">"Best performance" plans make the laptop faster but warmer and drain the battery sooner.</p>
+        <div class="card-h" style="margin-top:18px"><h3>Export</h3></div>
+        <div class="toolbar"><select id="expRange"><option value="24">Last 24 hours</option><option value="168">Last 7 days</option><option value="720">Last 30 days</option></select>
+          <button id="expCsv">Export history (CSV)</button><button id="expReport">System report</button><button id="miniBtn">Mini overlay</button></div>
+        <p class="note" id="expMsg">Files are saved to your Downloads folder. The report opens in your browser; use Print → Save as PDF to keep a PDF.</p></div>
+      <div class="card c12"><div class="card-h"><h3>Stress test</h3><span class="chip" id="stChip" hidden></span></div>
+        <div class="toolbar"><select id="stMin"><option value="1">1 minute</option><option value="5" selected>5 minutes</option><option value="10">10 minutes</option><option value="20">20 minutes</option></select>
+          <button class="cta" id="stStart">Start stress test</button><button id="stStop" hidden>Stop</button>
+          <span class="muted" id="stProg"></span></div>
+        <div class="chart" id="cStress"></div>
+        <div class="stats" id="stStats" style="margin-top:10px"></div>
+        <p class="note">Runs every CPU core at full load to check cooling and stability. It stops by itself if the CPU reaches 100 °C. Plug in the charger first.</p></div>
+      <div class="card c12"><div class="card-h"><h3>Large files</h3><span class="muted" id="lfMeta">in your user folder</span></div>
+        <div class="toolbar"><button class="cta" id="lfScan">Find large files</button><span class="muted" id="lfProg"></span></div>
+        <div class="grid" style="gap:16px"><div class="c4"><div class="list" id="lfFolders"></div></div>
+          <div class="c8"><table><thead><tr><th>File</th><th class="n">Size</th><th></th></tr></thead><tbody id="lfRows"></tbody></table></div></div>
+        <p class="note">PerfMon never deletes these files. Use "Show" to open the folder and decide yourself.</p></div>
+    </div>
+  </section>
+
+  <!-- OTHER PCS -->
+  <section class="page" id="p-pcs">
+    <div class="page-head"><div><h1>Other PCs</h1><p>Watch other computers running PerfMon on your network</p></div></div>
+    <div class="card" style="margin-bottom:16px">
+      <div class="toolbar" style="margin:0"><input type="text" id="peerUrl" placeholder="Paste the link from the other PC (http://…?token=…)" style="flex:1;min-width:320px">
+        <input type="text" id="peerName" placeholder="Name (optional)" style="width:180px"><button class="cta" id="peerAdd">Add PC</button></div>
+      <p class="note" id="peerMsg">On the other PC: open PerfMon → Settings → turn on <b>Remote view</b>, then copy its link here. Both PCs must be on the same network.</p>
+    </div>
+    <div class="grid" id="peerCards"></div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section class="page" id="p-settings">
+    <div class="page-head"><div><h1>Settings</h1><p>Saved automatically</p></div></div>
+    <div class="grid">
+      <div class="card c6"><div class="card-h"><h3>General</h3></div>
+        <div class="form">
+          <label>Temperature unit</label><div class="seg" id="setUnits"><button data-v="C">°C</button><button data-v="F">°F</button></div>
+          <label>Refresh every</label><div class="seg" id="setInterval"><button data-v="1">1 s</button><button data-v="2">2 s</button><button data-v="5">5 s</button></div>
+          <label>Keep history for</label><div class="seg" id="setDays"><button data-v="1">1 day</button><button data-v="7">7 days</button><button data-v="30">30 days</button></div>
+          <label>Closing the window keeps PerfMon in the tray<small>Alerts keep working. Quit from the tray icon.</small></label><label class="switch"><input type="checkbox" id="setTray"><i></i></label>
+          <label>Ping target for internet quality<small>Leave empty to only test your router.</small></label><input type="text" id="setPing" style="width:160px">
+        </div></div>
+      <div class="card c6"><div class="card-h"><h3>Alerts</h3><span class="muted">Windows notifications</span></div>
+        <div class="form">
+          <label>Send alerts</label><label class="switch"><input type="checkbox" id="alEnabled"><i></i></label>
+          <label>CPU temperature at or above (°C)</label><input type="number" id="alCpuTemp" min="60" max="110">
+          <label>CPU load at or above (%)</label><input type="number" id="alCpuLoad" min="50" max="100">
+          <label>…for this many minutes</label><input type="number" id="alCpuMins" min="1" max="60">
+          <label>Memory at or above (%) for 2 minutes</label><input type="number" id="alMem" min="50" max="100">
+          <label>A drive has less than (GB free)</label><input type="number" id="alDisk" min="1" max="500">
+          <label>Battery at or below (%) on battery</label><input type="number" id="alBat" min="5" max="50">
+          <label>CPU is throttling</label><label class="switch"><input type="checkbox" id="alThrottle"><i></i></label>
+        </div>
+        <div class="card-h" style="margin-top:18px"><h3>Recent alerts</h3><button class="small" id="alTest">Send test alert</button></div><div class="list" id="alRecent"></div></div>
+      <div class="card c12"><div class="card-h"><h3>Remote view</h3><label class="switch"><input type="checkbox" id="remEnabled"><i></i></label></div>
+        <p class="muted" style="margin-top:0">Lets you open this dashboard from your phone or another PC on the same network, <b>read-only</b>: nobody can end apps, change settings or see your files. Anyone with the link can view it, so only share it with people you trust. Windows may ask to allow PerfMon through the firewall; choose <b>Private networks</b>.</p>
+        <div id="remUrls"></div>
+        <div class="toolbar" style="margin-top:10px"><button id="remNew">Make a new link</button><span class="muted">Old links stop working.</span></div></div>
+    </div>
+  </section>
+
   <footer class="app-footer">Developed By <b>Thilina Weerasinghe</b></footer>
 </main>
+
+<div id="miniView">
+  <div class="m"><span>CPU</span><b id="mvCpu">–</b><i><em id="mvCpuB"></em></i></div>
+  <div class="m"><span>Memory</span><b id="mvMem">–</b><i><em id="mvMemB"></em></i></div>
+  <div class="m"><span>CPU temp</span><b id="mvTemp">–</b></div>
+  <div class="m"><span>Network ↓ / ↑</span><b id="mvNet" style="font-size:13px">–</b></div>
+</div>
 
 <script>
 // ================= helpers =================
@@ -461,7 +687,20 @@ const tempLevel = (kind, v, lim) => {
   return v >= c ? ["Critical", "--crit", "gCrit"] : v >= h ? ["Hot", "--serious", "gWarn"]
        : v >= m ? ["Warm", "--warn", "gWarn"] : ["Normal", "--good", "gGood"];
 };
-const fmtT = v => v == null ? "–" : `${Math.round(v)}°C`;
+let cfg = { units: "C", interval: 1 };   // from /api/settings
+const cT = v => cfg.units === "F" ? v * 9 / 5 + 32 : v;
+const DEG = () => cfg.units === "F" ? "°F" : "°C";
+const fmtT = v => v == null ? "–" : `${Math.round(cT(v))}${DEG()}`;
+// actions must carry this header: the server refuses POSTs without it (blocks other websites)
+const post = async (url, body = {}) => {
+  const r = await fetch(url, { method: "POST", headers: { "X-PerfMon": "1", "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  let j = {}; try { j = await r.json(); } catch {}
+  return { ok: r.ok, ...j };
+};
+const getJ = async url => (await fetch(url)).json();
+const ago = t => { const s = Date.now() / 1000 - t; return s < 90 ? "just now" : s < 3600 ? `${Math.round(s / 60)} min ago`
+  : s < 86400 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`; };
+const when = t => new Date(t * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const level = p => p >= 90 ? ["Critical", "--crit", "gCrit"] : p >= 75 ? ["High", "--serious", "gWarn"]
                  : p >= 50 ? ["Moderate", "--warn", "gAcc"] : ["Normal", "--good", "gAcc"];
 
@@ -591,6 +830,7 @@ function go(page) {
   document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.page === page));
   document.querySelectorAll(".page").forEach(p => p.classList.toggle("on", p.id === "p-" + page));
   requestAnimationFrame(redrawAll);
+  if (typeof onPage === "function") onPage(page);
 }
 document.querySelectorAll("#nav a, [data-goto]").forEach(a => a.onclick = () => go(a.dataset.page || a.dataset.goto));
 addEventListener("hashchange", () => go(location.hash.slice(1)));
@@ -604,6 +844,7 @@ const cleanName = n => n.replace(/\.exe$/i, "");
 let last = null, paused = false, procSort = "cpu", procFilter = "", info = {};
 function render(s) {
   last = s;
+  if (MINI) return renderMini(s);
   charts.cpu.push(s.t, [s.cpu]);
   charts.mem.push(s.t, [s.mem.percent, s.swap.percent]);
   charts.disk.push(s.t, [s.disk_io.read, s.disk_io.write]);
@@ -617,7 +858,7 @@ function render(s) {
   if (s.gpu) {
     [l, c, g] = level(s.gpu.util);
     $("gThird").querySelector(".label").textContent = "Graphics";
-    gauges.third.set(s.gpu.util, { big: `${s.gpu.temp}°C`, sub: `${(s.gpu.mem_used/1024).toFixed(1)} / ${(s.gpu.mem_total/1024).toFixed(1)} GB VRAM`, badge: l, color: c, grad: g });
+    gauges.third.set(s.gpu.util, { big: fmtT(s.gpu.temp), sub: `${(s.gpu.mem_used/1024).toFixed(1)} / ${(s.gpu.mem_total/1024).toFixed(1)} GB VRAM`, badge: l, color: c, grad: g });
   } else if (s.partitions && s.partitions.length) {
     const d = s.partitions[0]; [l, c, g] = level(d.percent);
     $("gThird").querySelector(".label").textContent = `Drive ${d.mount.replace(/\\$/, "")}`;
@@ -634,7 +875,8 @@ function render(s) {
   const ORDER = ["Normal", "Moderate", "High", "Critical"];
   const TMAP = { Normal: "Normal", Warm: "Moderate", Hot: "High", Critical: "Critical", "–": "Normal" };
   const lt = tempLevel("cpu", s.temps?.cpu);
-  const cands = [[level(s.cpu), " · CPU"], [memLevel(s.mem.percent), " · memory"], [[TMAP[lt[0]], lt[1]], " · temperature"]];
+  const cands = [[level(s.cpu), " · CPU"], [memLevel(s.mem.percent), " · memory"], [[TMAP[lt[0]], lt[1]], " · temperature"],
+                 ...(s.throttle?.active ? [[["High", "--serious"], " · CPU throttling"]] : [])];
   const top = cands.reduce((a, b) => ORDER.indexOf(b[0][0]) > ORDER.indexOf(a[0][0]) ? b : a);
   [l, c] = top[0];
   const why = l === "Normal" ? "" : top[1];
@@ -664,7 +906,139 @@ function render(s) {
   $("miniProcs").innerHTML = mini(s.procs_cpu, p => `${p.cpu.toFixed(1)}%`);
   $("miniMem").innerHTML = mini(s.procs_mem, p => fmtBytes(p.mem));
 
-  renderProcs(); renderDrives(); renderNow(); renderTemps(s);
+  renderProcs(); renderDrives(); renderNow(); renderTemps(s); renderHardware(s); renderAlertBanner(s); renderNetLive(s);
+}
+
+// ================= mini overlay =================
+const MINI = location.hash === "#mini";
+function renderMini(s) {
+  const bar = (id, v, c) => { const e = $(id); e.style.width = Math.min(100, v) + "%"; e.parentElement.style.setProperty("--c", `var(${c})`); };
+  $("mvCpu").textContent = pct(s.cpu); bar("mvCpuB", s.cpu, level(s.cpu)[1]);
+  $("mvMem").textContent = pct(s.mem.percent); bar("mvMemB", s.mem.percent, memLevel(s.mem.percent)[1]);
+  const t = s.temps?.cpu; $("mvTemp").textContent = fmtT(t); $("mvTemp").style.color = t != null ? `var(${tempLevel("cpu", t)[1]})` : "";
+  $("mvNet").textContent = `${fmtRate(s.net.rx)} / ${fmtRate(s.net.tx)}`;
+}
+
+// ================= alert banner (Overview) =================
+function renderAlertBanner(s) {
+  const a = (s.alerts || []).find(x => Date.now() / 1000 - x.t < 1800), el = $("alertBanner");
+  el.hidden = !a;
+  if (a && el.dataset.t !== String(a.t)) {
+    el.dataset.t = a.t;
+    el.innerHTML = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--warn)" stroke-width="2.2" stroke-linecap="round"><path d="M12 3 2 20h20L12 3zM12 10v4M12 17.5v.5"/></svg>
+      <div class="grow" style="flex:1"><b>${esc(a.title)}</b><span class="muted">${esc(a.text)} · ${ago(a.t)}</span></div>
+      <a class="muted" style="cursor:pointer" onclick="go('settings')">Alert settings →</a>`;
+  }
+}
+
+// ================= hardware: GPU, power, battery, drive health =================
+const fmtW = v => v == null ? "–" : `${v < 10 ? v.toFixed(1) : Math.round(v)} W`;
+const fmtMB = mb => mb == null ? "–" : fmtBytes(mb * 1024 * 1024);
+const fmtGB = gb => gb == null ? "–" : gb >= 1000 ? `${(gb / 1000).toFixed(1)} TB` : `${Math.round(gb)} GB`;
+const kv = rows => rows.filter(([, v]) => v != null && v !== "–").map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
+const HEALTH = { Good: "--good", Fair: "--warn", Critical: "--crit" };
+let powerChart = null, powerKeys = null, gpuGauges = [], batGauge = null;
+
+function renderHardware(s) {
+  const t = s.temps || {}, lhm = t.source === "lhm";
+  document.querySelectorAll(".hw-on").forEach(e => e.hidden = !lhm);
+  document.querySelectorAll(".hw-off").forEach(e => e.hidden = lhm || (t.gpus || []).length > 0);
+
+  // ---- GPUs ----
+  const gpus = t.gpus || [], wrap = $("gpuCards");
+  if (wrap.children.length !== gpus.length) {
+    wrap.innerHTML = gpus.map((g, i) => `<div class="card ${gpus.length > 1 ? "c6" : "c12"}">
+      <div class="card-h"><h3>${esc(g.name)}</h3><span class="muted">${g.integrated ? "Integrated graphics" : "Dedicated graphics"}</span></div>
+      <div class="hw-split"><div class="gauge-card" id="gGpu${i}"></div><dl class="kv" id="gpuKv${i}"></dl></div></div>`).join("");
+    gpuGauges = gpus.map((_, i) => gaugeCard(`gGpu${i}`, "GPU load"));
+  }
+  gpus.forEach((g, i) => {
+    const [l, c, gr] = level(g.load ?? 0);
+    const mem = g.mem_total ? `${fmtMB(g.mem_used)} / ${fmtMB(g.mem_total)}` : null;
+    gpuGauges[i].set(g.load ?? 0, { big: g.temp != null ? fmtT(g.temp) : g.clock ? `${(g.clock / 1000).toFixed(2)} GHz` : "–",
+      sub: mem ? `${mem} ${g.mem_shared ? "shared memory" : "VRAM"}` : "", badge: g.load == null ? null : l, color: c, grad: gr });
+    $(`gpuKv${i}`).innerHTML = kv([["Core clock", g.clock ? `${Math.round(g.clock)} MHz` : null],
+      ["Memory clock", g.mem_clock ? `${Math.round(g.mem_clock)} MHz` : null],
+      ["Temperature", g.temp != null ? fmtT(g.temp) : null], ["Power", g.power != null ? fmtW(g.power) : null],
+      ["Fan", g.fan != null ? `${Math.round(g.fan)} RPM` : null],
+      [g.mem_shared ? "Shared memory" : "Video memory", mem]]) || `<dt>Details</dt><dd class="muted">Not reported</dd>`;
+  });
+
+  if (!lhm) { renderDriveHealth([]); return; }
+
+  // ---- Power ----
+  const p = t.power || {}, bat = t.battery_hw;
+  if (!powerChart) {
+    powerKeys = [["cpu", "CPU package", "--s1"], ["gpu", "Graphics", "--s3"], ["battery", "Battery", "--s2"]].filter(([k]) => p[k] != null);
+    powerChart = new LineChart($("cPower"), { series: powerKeys.map(([, name, color]) => ({ name, color })), fmt: v => `${v.toFixed(v < 10 ? 1 : 0)} W` });
+    charts.power = powerChart;
+  }
+  powerChart.push(s.t, powerKeys.map(([k]) => p[k]));
+  const batLbl = bat ? (bat.charging ? "Charging at" : s.battery?.plugged ? "Battery" : "Battery drain") : null;
+  $("powerStats").innerHTML = [["CPU package", p.cpu, "--s1"], ["CPU cores", p.cores], ["Whole platform", p.platform],
+    ["Graphics", p.gpu, "--s3"], [batLbl, p.battery, "--s2"]].filter(([n, v]) => n && v != null).map(([n, v, c]) =>
+    `<div class="stat"><div class="label">${c ? `<i style="--c:var(${c})"></i>` : ""}${n}</div><div class="v">${fmtW(v)}</div></div>`).join("");
+
+  // ---- Battery health ----
+  $("batCard").hidden = !bat;
+  if (bat) {
+    if (!batGauge) batGauge = gaugeCard("gBatHealth", "Capacity left");
+    const health = bat.design && bat.full ? bat.full / bat.design * 100 : bat.wear != null ? 100 - bat.wear : null;
+    const [l, c, gr] = health == null ? ["–", "--ink-3", "gAcc"] : health >= 80 ? ["Good", "--good", "gGood"]
+                     : health >= 60 ? ["Worn", "--warn", "gWarn"] : ["Replace soon", "--crit", "gCrit"];
+    batGauge.set(health ?? 0, { big: bat.full ? `${(bat.full / 1000).toFixed(1)} Wh` : "–",
+      sub: bat.design ? `of ${(bat.design / 1000).toFixed(1)} Wh when new` : "", badge: null, color: c, grad: gr });
+    const bb = $("batBadge"); bb.textContent = l; bb.style.setProperty("--c", `var(${c})`);
+    $("batInfo").innerHTML = kv([["Wear", bat.wear != null ? `${bat.wear.toFixed(1)}%` : null],
+      ["Charge", bat.level != null ? `${Math.round(bat.level)}%` + (bat.remaining ? ` · ${(bat.remaining / 1000).toFixed(1)} Wh` : "") : null],
+      [bat.charging ? "Charge rate" : "Discharge rate", bat.rate != null ? fmtW(bat.rate) : null],
+      ["Time left", !bat.charging && bat.time_left ? fmtDur(bat.time_left) : null],
+      ["Voltage", bat.voltage != null ? `${bat.voltage.toFixed(2)} V` : null], ["Model", esc(bat.name || "")]]);
+  }
+
+  // ---- throttling ----
+  const th = s.throttle || {};
+  const chip = $("thrChip");
+  chip.textContent = !th.known ? "Unknown" : th.active ? "Throttling" : "Full speed";
+  chip.style.setProperty("--c", `var(${!th.known ? "--ink-3" : th.active ? "--serious" : "--good"})`);
+  const ghz = v => v ? `${(v / 1000).toFixed(2)} GHz` : "–";
+  $("thrStats").innerHTML = [["Average core clock", ghz(th.clock)], ["Best under load", ghz(th.ref)], ["Speed", th.pct ? `${th.pct}%` : "–"]]
+    .map(([k, v]) => `<div class="stat"><div class="label">${k}</div><div class="v">${v}</div></div>`).join("");
+  $("thrNote").textContent = th.active
+    ? `The CPU is running well below its normal speed under load, most likely because of ${th.reason}.` +
+      (th.reason === "heat" ? " Check the vents aren't blocked and use the laptop on a hard surface." : th.reason === "battery power saving" ? " Plug in the charger for full speed." : "")
+    : "PerfMon compares the clock speed under load with the best it has seen this session. A big drop while busy means throttling.";
+
+  // ---- fans & voltages ----
+  const fv = [...(t.fans || []).map(f => [f.name, f.hw, `${Math.round(f.rpm)} RPM`]), ...(t.voltages || []).map(v => [v.name, v.hw, `${v.v.toFixed(3)} V`])];
+  $("fvMeta").textContent = `${(t.fans || []).length} fans · ${(t.voltages || []).length} voltages`;
+  $("fvRows").innerHTML = fv.map(([n, h, v]) => `<tr><td>${esc(n)}</td><td class="muted">${esc(h || "–")}</td><td class="n"><b>${v}</b></td></tr>`).join("")
+    || `<tr><td colspan="3" class="empty">This PC doesn't report fan speeds or voltages.</td></tr>`;
+  if (!(t.fans || []).length && fv.length) $("fvMeta").textContent += " · this laptop doesn't report its fans";
+
+  renderDriveHealth(t.drives || []);
+}
+
+function renderDriveHealth(drives) {
+  $("healthHead").hidden = !drives.length;
+  const wrap = $("driveHealth");
+  if (wrap.children.length !== drives.length)
+    wrap.innerHTML = drives.map(d => `<div class="card ${drives.length > 1 ? "c6" : "c12"}"><div class="card-h"><h3>${esc(d.name)}</h3><span class="chip"></span></div>
+      <div class="life"></div><dl class="kv" style="margin-top:14px"></dl></div>`).join("");
+  drives.forEach((d, i) => {
+    const el = wrap.children[i], chip = el.querySelector(".chip");
+    chip.textContent = d.status ?? "No health data"; chip.style.setProperty("--c", `var(${HEALTH[d.status] ?? "--ink-3"})`);
+    el.querySelector(".life").innerHTML = d.life == null ? "" :
+      `<div class="health-meter"><span>Life remaining</span><b>${Math.round(d.life)}%</b></div>
+       <div class="meter"><i style="width:${d.life}%;background:var(${HEALTH[d.status] ?? "--good"})"></i></div>`;
+    const tempLim = d.warn ? ` (warning at ${fmtT(d.warn)})` : "";
+    el.querySelector(".kv").innerHTML = kv([["Temperature", d.temp != null ? fmtT(d.temp) + tempLim : null],
+      ["Powered on", d.hours != null ? `${Math.round(d.hours).toLocaleString()} hours (${(d.hours / 24).toFixed(0)} days)` : null],
+      ["Power cycles", d.cycles != null ? Math.round(d.cycles).toLocaleString() : null],
+      ["Data written", fmtGB(d.written_gb)], ["Data read", fmtGB(d.read_gb)],
+      ["Spare blocks", d.spare != null ? `${Math.round(d.spare)}%` + (d.spare_min != null ? ` (minimum ${Math.round(d.spare_min)}%)` : "") : null],
+      ["Capacity", fmtGB(d.size_gb)]]);
+  });
 }
 
 // ================= temperatures =================
@@ -672,7 +1046,7 @@ let tempCharts = null, tempSeries = null, tempGauges = null, sessionMax = {}, se
 function buildTempCharts(t) {
   tempSeries = [["cpu", "CPU", "--s1"], ["disk", "SSD", "--s2"], ["gpu", "GPU", "--s3"]].filter(([k]) => t[k] != null);
   const series = tempSeries.map(([, name, color]) => ({ name, color }));
-  const opts = { series, fmt: v => `${Math.round(v)}°`, max: 100 };
+  const opts = { series, fmt: v => `${Math.round(cT(v))}°`, max: 100 };
   tempCharts = [new LineChart($("cTemp"), opts), new LineChart($("cTemp2"), { ...opts, window: 300 })];
   const stat = id => tempSeries.map(([k, name, color]) =>
     `<div class="stat"><div class="label"><i style="--c:var(${color})"></i>${name}</div><div class="v" id="${id}-${k}">–</div></div>`).join("");
@@ -697,7 +1071,7 @@ function setupCard(st) {
 }
 async function startLhm(b) {
   const label = b.textContent; b.disabled = true; b.textContent = "Starting…";
-  try { const r = await (await fetch("/api/temps/start-lhm", { method: "POST" })).json();
+  try { const r = await post("/api/temps/start-lhm");
         if (r.via === "direct") b.textContent = "Approve the Windows prompt…"; } catch {}
   setTimeout(() => { b.disabled = false; b.textContent = label; }, 8000);
 }
@@ -710,7 +1084,7 @@ async function refreshSetup() {
 const TEMP_WORDS = { Normal: "Running cool", Warm: "Warm", Hot: "Running hot", Critical: "Too hot!" };
 function tempGauge(gauge, kind, v, sub, lim) {
   const [l, c, gr] = tempLevel(kind, v, lim);
-  gauge.set(v ?? 0, { html: v == null ? "–" : `${Math.round(v)}<small>°C</small>`,
+  gauge.set(v ?? 0, { html: v == null ? "–" : `${Math.round(cT(v))}<small>${DEG()}</small>`,
     big: v == null ? "No sensor" : TEMP_WORDS[l], sub, badge: v == null ? null : l, color: c, grad: gr });
 }
 function renderTemps(s) {
@@ -718,7 +1092,7 @@ function renderTemps(s) {
   document.querySelectorAll(".temps-on").forEach(e => e.hidden = !on);
   document.querySelectorAll(".temps-off").forEach(e => e.hidden = on);
   if (!on) {
-    if (Date.now() - lastSetupCheck > 5000) refreshSetup();
+    if (Date.now() - lastSetupCheck > 5000 && !info.remote) refreshSetup();
     $("thermBadge").textContent = "Not connected"; $("thermBadge").style.setProperty("--c", "var(--ink-3)");
     return;
   }
@@ -766,18 +1140,28 @@ function renderTemps(s) {
 
 function renderProcs() {
   if (!last) return;
-  let list = (procSort === "cpu" ? last.procs_cpu : last.procs_mem) || [];
+  let list = ({ cpu: last.procs_cpu, mem: last.procs_mem, io: last.procs_io, net: last.procs_net })[procSort] || [];
   if (procFilter) list = list.filter(p => p.name.toLowerCase().includes(procFilter));
   const maxMem = Math.max(1, ...(last.procs_mem || []).map(p => p.mem));
+  const io = p => (p.io_r || 0) + (p.io_w || 0);
   $("procs").innerHTML = list.map(p => `<tr><td><div class="pname">${avatar(p.name)}${esc(cleanName(p.name))}</div></td><td class="n muted">${p.pid}</td>
     <td class="n"><div class="bar-cell"><div class="b"><i style="width:${Math.min(100, p.cpu)}%;background:var(--s1)"></i></div><span>${p.cpu.toFixed(1)}%</span></div></td>
-    <td class="n"><div class="bar-cell"><div class="b"><i style="width:${p.mem / maxMem * 100}%;background:var(--s3)"></i></div><span>${fmtBytes(p.mem)}</span></div></td></tr>`).join("")
-    || `<tr><td colspan="4" class="empty">No matching processes in the top 15</td></tr>`;
-  $("procMeta").textContent = `${last.proc_count ?? "–"} processes running · showing the top 15 ${procSort === "cpu" ? "by CPU" : "by memory"}`;
+    <td class="n"><div class="bar-cell"><div class="b"><i style="width:${p.mem / maxMem * 100}%;background:var(--s3)"></i></div><span>${fmtBytes(p.mem)}</span></div></td>
+    <td class="n muted" title="read ${fmtRate(p.io_r || 0)} · write ${fmtRate(p.io_w || 0)}">${io(p) ? fmtRate(io(p)) : "–"}</td>
+    <td class="n muted">${p.conns || "–"}</td>
+    <td class="n act">${p.pid <= 4 ? "" : `<button class="small danger" onclick="endTask(${p.pid}, '${esc(cleanName(p.name)).replace(/'/g, "\\'")}')">End task</button>`}</td></tr>`).join("")
+    || `<tr><td colspan="7" class="empty">No matching processes in the top 15</td></tr>`;
+  $("procMeta").textContent = `${last.proc_count ?? "–"} processes running · showing the top 15 ` +
+    ({ cpu: "by CPU", mem: "by memory", io: "by disk & network I/O", net: "with open internet connections" })[procSort];
 }
 document.querySelectorAll("#procSeg button").forEach(b => b.onclick = () => { procSort = b.dataset.sort;
   document.querySelectorAll("#procSeg button").forEach(x => x.classList.toggle("on", x === b)); renderProcs(); });
 $("procSearch").oninput = e => { procFilter = e.target.value.trim().toLowerCase(); renderProcs(); };
+async function endTask(pid, name) {
+  if (!confirm(`End ${name}?\n\nUnsaved work in this app will be lost.`)) return;
+  const r = await post("/api/proc/kill", { pid });
+  $("procMeta").textContent = r.message || (r.ok ? "Done." : "Couldn't end the app.");
+}
 
 const driveRings = {};
 function renderDrives() {
@@ -808,7 +1192,7 @@ function renderNow() {
 // ================= connection =================
 function setLive(state) {
   const dot = $("liveDot"); dot.className = "pulse" + (state === "off" ? " off" : state === "paused" ? " paused" : "");
-  $("liveText").textContent = { live: "Live · every 1 s", off: "Reconnecting…", paused: "Paused" }[state];
+  $("liveText").textContent = { live: `Live · every ${cfg.interval} s`, off: "Reconnecting…", paused: "Paused" }[state];
 }
 function connect() {
   const es = new EventSource("/stream");
@@ -863,7 +1247,8 @@ async function pollBench() {
   else if (st.result) { renderResult(st.result, Date.now() / 1000); loadBenchHistory(); }
   else if (st.error) $("benchWhen").textContent = "Error: " + st.error;
 }
-$("benchBtn").onclick = async () => { await fetch("/api/benchmark", { method: "POST" }); pollBench(); };
+$("benchBtn").onclick = async () => { const r = await post("/api/benchmark");
+  if (!r.ok) { $("benchWhen").textContent = "Wait for the stress test to finish first."; return; } pollBench(); };
 
 // ================= updates =================
 function showUpdate(info) {
@@ -906,15 +1291,259 @@ $("updInstall").onclick = async () => {
   const info = await (await fetch("/api/update/check")).json();
   if (!info.can_install) { if (info.notes_url) window.open(info.notes_url, "_blank"); return; }
   $("updInstall").disabled = true;
-  await fetch("/api/update/install", { method: "POST" }); pollInstall();
+  await post("/api/update/install"); pollInstall();
 };
 // first check a few seconds after launch (the server also re-checks every 6 h)
-setTimeout(() => checkUpdates(false), 10000);
-setInterval(() => checkUpdates(false), 3600 * 1000);
+setTimeout(() => !info.remote && !MINI && checkUpdates(false), 10000);
+setInterval(() => !info.remote && !MINI && checkUpdates(false), 3600 * 1000);
+
+// ================= network =================
+const pingChart = new LineChart($("cPing"), { series: [{ name: "Internet", color: "--s1" }, { name: "Router", color: "--s3" }],
+  fmt: v => `${Math.round(v)} ms`, window: 300 });
+const VERDICT = { Good: "--good", Slow: "--warn", Unstable: "--serious", Offline: "--crit" };
+function renderNetLive(s) {   // the parts that come with every sample
+  const appRow = (p, right) => `<div class="li">${avatar(p.name)}<span class="grow ellip">${esc(cleanName(p.name))}</span><b>${right}</b></div>`;
+  $("netApps").innerHTML = (s.procs_net || []).slice(0, 8).map(p => appRow(p, `${p.conns}`)).join("") || `<div class="empty">No apps online</div>`;
+  $("ioApps").innerHTML = (s.procs_io || []).filter(p => p.io_r + p.io_w > 0).slice(0, 8)
+    .map(p => appRow(p, `${fmtRate(p.io_r)} / ${fmtRate(p.io_w)}`)).join("") || `<div class="empty">Nothing reading or writing</div>`;
+}
+async function loadNetwork() {
+  const n = await getJ("/api/network"), w = n.wifi;
+  const b = $("netBadge"); b.textContent = n.verdict ? `Connection: ${n.verdict}` : "Measuring…";
+  b.style.setProperty("--c", `var(${VERDICT[n.verdict] || "--ink-3"})`);
+  $("wifiSsid").textContent = w ? (w.connected ? w.ssid : "Not connected") : "No Wi-Fi adapter";
+  $("wifiSignal").innerHTML = w?.connected ? `<div class="health-meter"><span>Signal</span><b>${w.signal}%</b></div>
+    <div class="meter"><i style="width:${w.signal}%;background:var(${w.signal >= 60 ? "--good" : w.signal >= 35 ? "--warn" : "--crit"})"></i></div>` : "";
+  $("wifiKv").innerHTML = w ? kv([["Speed", w.rx_rate ? `${w.rx_rate} Mbps down · ${w.tx_rate} Mbps up` : null], ["Band", w.band && `${w.band} · channel ${w.channel}`],
+    ["Standard", w.radio], ["Security", w.auth], ["Router", n.gateway_ip], ["Adapter", esc(w.adapter || "")]]) : kv([["Router", n.gateway_ip]]);
+  const st = (lbl, x, f) => `<div class="stat"><div class="label">${lbl}</div><div class="v">${x == null ? "–" : f(x)}</div></div>`;
+  const ms = v => `${Math.round(v)} ms`, i = n.internet, g = n.gateway;
+  $("pingStats").innerHTML = st(`Internet (${esc(n.host || "off")})`, i?.avg, ms) + st("Router", g?.avg, ms) +
+    st("Packet loss", (i || g)?.loss, v => `${v}%`) + st("Jitter", (i || g)?.jitter, ms);
+  const pts = [...(i?.series || []).map(([t, v]) => ({ t, v: [v, null] })), ...(g?.series || []).map(([t, v]) => ({ t, v: [null, v] }))].sort((a, b) => a.t - b.t);
+  pingChart.setData(pts);
+}
+
+// ================= history =================
+let histHours = 24;
+const hx = t => new Date(t * 1000).toLocaleString(undefined, histHours > 24 ? { month: "short", day: "numeric" } : { hour: "2-digit", minute: "2-digit" });
+const hCharts = {
+  cpu: new LineChart($("cHCpu"), { series: [{ name: "CPU", color: "--s1" }, { name: "Memory", color: "--s3" }, { name: "Throttling", color: "--s2" }], max: 100, fmt: pct, xfmt: hx }),
+  temp: new LineChart($("cHTemp"), { series: [{ name: "CPU", color: "--s1" }, { name: "SSD", color: "--s2" }, { name: "GPU", color: "--s3" }], max: 100, fmt: v => `${Math.round(cT(v))}°`, xfmt: hx }),
+  bat: new LineChart($("cHBat"), { series: [{ name: "Battery", color: "--s3" }, { name: "CPU power (W)", color: "--s2" }], max: 100, fmt: v => v.toFixed(0), xfmt: hx }),
+};
+Object.assign(charts, { ping: pingChart, ...Object.fromEntries(Object.entries(hCharts).map(([k, v]) => ["h" + k, v])) });
+let healthGauge = null;
+async function loadHistory() {
+  const [r, s] = await Promise.all([getJ(`/api/history/range?hours=${histHours}`), getJ(`/api/summary?hours=${histHours}`)]);
+  const ix = Object.fromEntries(r.cols.map((c, i) => [c, i]));
+  const col = (row, c) => row[ix[c]];
+  const anyThr = r.rows.some(x => col(x, "throttle"));
+  hCharts.cpu.setData(r.rows.map(x => ({ t: x[0], v: [col(x, "cpu"), col(x, "mem"), anyThr ? (col(x, "throttle") ? 100 : 0) : null] })));
+  hCharts.temp.setData(r.rows.map(x => ({ t: x[0], v: [col(x, "cpu_temp"), col(x, "disk_temp"), col(x, "gpu_temp")] })));
+  hCharts.bat.setData(r.rows.map(x => ({ t: x[0], v: [col(x, "battery"), col(x, "power_cpu")] })));
+
+  if (!healthGauge) healthGauge = gaugeCard("gHealth", "Health score");
+  const h = s.health, [l, c, g] = h.score >= 85 ? ["Healthy", "--good", "gGood"] : h.score >= 65 ? ["Needs attention", "--warn", "gWarn"] : ["Poor", "--crit", "gCrit"];
+  healthGauge.set(h.score, { html: `${h.score}`, big: l, sub: h.tips.length ? `${h.tips.length} thing${h.tips.length > 1 ? "s" : ""} to look at` : "Nothing to fix", badge: null, color: c, grad: g });
+  $("healthTips").innerHTML = h.tips.map(x => `<li>${esc(x.text)}</li>`).join("");
+
+  const f = (v, u = "%") => v == null ? "–" : `${Math.round(v)}${u}`;
+  const hrs = s.covered_mins / 60;
+  $("sumMeta").textContent = s.samples ? `${hrs >= 1 ? hrs.toFixed(1) + " h" : s.covered_mins + " min"} of data recorded` : "No data yet. PerfMon records while it's running.";
+  $("sumStats").innerHTML = [["CPU average", f(s.cpu_avg)], ["CPU peak", f(s.cpu_max)], ["Memory average", f(s.mem_avg)],
+    ["Hottest CPU", fmtT(s.cpu_temp_max)], ["Throttled", `${s.throttle_mins} min`], ["CPU over 90%", `${s.cpu_busy_mins} min`],
+    ["Memory over 90%", `${s.mem_full_mins} min`], ["Downloaded", fmtBytes(s.net_rx)], ["Uploaded", fmtBytes(s.net_tx)], ["Average ping", f(s.ping_avg, " ms")]]
+    .map(([k, v]) => `<div class="stat" style="min-width:120px"><div class="label">${k}</div><div class="v">${v}</div></div>`).join("");
+  const maxA = Math.max(1, ...s.apps.map(a => a.cpu));
+  $("sumApps").innerHTML = s.apps.map(a => `<div class="li">${avatar(a.name)}<span class="grow ellip">${esc(cleanName(a.name))}</span>
+    <div class="b" style="width:120px;height:6px;border-radius:3px;background:var(--track);overflow:hidden"><i style="display:block;height:100%;width:${a.cpu / maxA * 100}%;background:var(--s1)"></i></div>
+    <b style="width:56px;text-align:right">${a.cpu.toFixed(1)}%</b></div>`).join("") || `<div class="empty">Not enough data yet</div>`;
+  $("sumEvMeta").textContent = `${s.events.length} in this period`;
+  $("sumEvents").innerHTML = s.events.map(e => `<div class="li"><span class="chip" style="--c:var(${e.kind === "alert" ? "--warn" : "--good"})">${e.kind}</span>
+    <span class="grow">${esc(e.text)}</span><span class="t">${when(e.t)}</span></div>`).join("") || `<div class="empty">No alerts. All quiet.</div>`;
+}
+document.querySelectorAll("#rangeSeg button").forEach(b => b.onclick = () => { histHours = +b.dataset.h;
+  document.querySelectorAll("#rangeSeg button").forEach(x => x.classList.toggle("on", x === b)); loadHistory(); });
+
+// ================= startup & events =================
+async function loadStartup(force) {
+  const [ev, su] = await Promise.all([getJ("/api/events" + (force ? "?force=1" : "")), getJ("/api/startup")]);
+  const b = ev.boots.filter(x => x.to_logon != null);
+  // median, so one slow start (e.g. after a crash) doesn't skew it
+  const sorted = b.map(x => x.to_logon).sort((x, y) => x - y), avg = sorted.length ? sorted[Math.floor(sorted.length / 2)] : null;
+  const sec = v => v == null ? "–" : v >= 90 ? `${Math.floor(v / 60)} min ${Math.round(v % 60)} s` : `${Math.round(v)} s`;
+  $("bootStats").innerHTML = [["Last startup", sec(b[0]?.to_logon)], ["Typical", sec(avg)], ["Running for", fmtDur(Date.now() / 1000 - ev.boot_time)]]
+    .map(([k, v]) => `<div class="stat"><div class="label">${k}</div><div class="v">${v}</div></div>`).join("");
+  $("bootList").innerHTML = ev.boots.slice(0, 6).map(x => `<div class="li"><span class="grow">${when(x.t)}</span><b>${sec(x.to_logon)}</b></div>`).join("");
+  $("evList").innerHTML = ev.events.map(e => `<div class="li"><span class="chip" style="--c:var(--crit)">${e.kind === "bsod" ? "Blue screen" : "Unexpected shutdown"}</span>
+    <span class="grow">${esc(e.text)}</span><span class="t">${when(e.t)}</span></div>`).join("") || `<div class="empty">No crashes. 👍</div>`;
+  $("crashRows").innerHTML = ev.app_crashes.slice(0, 12).map(a => `<tr><td>${esc(cleanName(a.name))}</td><td class="muted">${a.kind === "hang" ? "Froze" : "Crashed"}</td>
+    <td class="n">${a.count}</td><td class="n muted">${ago(a.last)}</td></tr>`).join("") || `<tr><td colspan="4" class="empty">None</td></tr>`;
+  $("suMeta").textContent = `${su.filter(x => x.enabled).length} of ${su.length} turned on`;
+  $("suRows").innerHTML = su.map(x => `<tr><td><div class="pname">${avatar(x.name)}<span class="ellip" title="${esc(x.command)}">${esc(x.name)}</span></div></td>
+    <td class="muted" style="white-space:nowrap">${x.all_users ? "All users" : "You"}</td><td class="n muted">${x.running ? (x.mem ? fmtBytes(x.mem) : "Yes") : "–"}</td>
+    <td class="n"><label class="switch act"><input type="checkbox" ${x.enabled ? "checked" : ""} data-id="${esc(x.id)}"><i></i></label></td></tr>`).join("")
+    || `<tr><td colspan="4" class="empty">No startup apps</td></tr>`;
+  document.querySelectorAll("#suRows input").forEach(inp => inp.onchange = async () => {
+    const r = await post("/api/startup", { id: inp.dataset.id, enabled: inp.checked });
+    $("suMsg").textContent = r.ok ? `Saved. ${inp.checked ? "It will start" : "It won't start"} next time you sign in.` : r.message;
+    if (!r.ok) inp.checked = !inp.checked;
+  });
+}
+$("evRefresh").onclick = () => loadStartup(true);
+
+// ================= tools =================
+async function loadCleanup() {
+  const st = await getJ("/api/cleanup");
+  if (!st.items.length && !st.running) { await post("/api/cleanup", { scan: true }); return setTimeout(loadCleanup, 800); }
+  const total = st.items.reduce((a, x) => a + x.size, 0);
+  $("clMeta").textContent = st.running ? "Scanning…" : `${fmtBytes(total)} can be freed`;
+  const prev = new Set([...document.querySelectorAll("#clList input:checked")].map(i => i.value));
+  const first = !$("clList").children.length;
+  $("clList").innerHTML = st.items.map(x => `<label class="li" style="cursor:pointer"><input type="checkbox" value="${x.key}" ${x.size && (first ? x.key !== "recycle" : prev.has(x.key)) ? "checked" : ""} ${x.size ? "" : "disabled"}>
+    <span class="grow">${esc(x.label)}<span class="t" style="display:block">${x.files.toLocaleString()} file${x.files === 1 ? "" : "s"}${x.path ? " · " + esc(x.path) : ""}</span></span><b>${fmtBytes(x.size)}</b></label>`).join("");
+  $("clRun").disabled = st.running || !total; $("clScan").disabled = st.running;
+  if (st.running) setTimeout(loadCleanup, 1500);
+}
+$("clScan").onclick = async () => { await post("/api/cleanup", { scan: true }); loadCleanup(); };
+$("clRun").onclick = async () => {
+  const keys = [...document.querySelectorAll("#clList input:checked")].map(i => i.value);
+  if (!keys.length || !confirm("Delete the selected files? This can't be undone" + (keys.includes("recycle") ? " (the Recycle Bin will be emptied)." : "."))) return;
+  $("clRun").disabled = true; $("clMsg").textContent = "Cleaning…";
+  const r = await post("/api/cleanup", { keys });
+  $("clMsg").textContent = `Freed ${fmtBytes(r.freed)}.` + (r.skipped ? ` ${r.skipped} files were in use and skipped.` : "");
+  setTimeout(loadCleanup, 800);
+};
+async function loadPlans() {
+  const plans = await getJ("/api/power-plans");
+  $("ppList").innerHTML = plans.map(p => `<label class="li" style="cursor:pointer"><input type="radio" name="pp" value="${p.guid}" ${p.active ? "checked" : ""}>
+    <span class="grow">${esc(p.name)}</span>${p.active ? `<span class="chip" style="--c:var(--good)">Active</span>` : ""}</label>`).join("") || `<div class="empty">No power plans found</div>`;
+  document.querySelectorAll("#ppList input").forEach(i => i.onchange = async () => { await post("/api/power-plans", { guid: i.value }); loadPlans(); });
+}
+$("expCsv").onclick = async () => { const r = await post("/api/export", { kind: "csv", hours: +$("expRange").value });
+  $("expMsg").textContent = r.ok ? `Saved ${r.path}` : (r.message || "Export failed."); };
+$("expReport").onclick = async () => { $("expMsg").textContent = "Building the report…"; const r = await post("/api/export", { kind: "report" });
+  $("expMsg").textContent = r.ok ? `Saved ${r.path} and opened it in your browser.` : (r.message || "Export failed."); };
+$("miniBtn").onclick = () => post("/api/overlay");
+
+const stressChart = new LineChart($("cStress"), { series: [{ name: "CPU temp", color: "--s2" }, { name: "CPU load", color: "--s1" }], max: 100,
+  fmt: v => v.toFixed(0), xfmt: t => `${Math.round(t)} s` });
+charts.stress = stressChart;
+async function pollStress() {
+  const st = await getJ("/api/stress");
+  $("stStart").hidden = st.running; $("stStop").hidden = !st.running; $("stMin").disabled = st.running;
+  $("stProg").textContent = st.running ? `Running… ${Math.round(st.elapsed)} s of ${st.minutes * 60} s` : "";
+  stressChart.setData(st.samples.map(x => ({ t: x.t, v: [x.temp, x.cpu] })));
+  const r = st.result, chip = $("stChip");
+  chip.hidden = !r;
+  if (r) {
+    chip.textContent = r.verdict; chip.style.setProperty("--c", `var(${r.verdict === "Cooling is fine" ? "--good" : r.verdict === "Overheating" ? "--crit" : "--warn"})`);
+    const ghz = v => v ? `${(v / 1000).toFixed(2)} GHz` : "–";
+    $("stStats").innerHTML = [["Peak temperature", fmtT(r.peak_temp)], ["Temperature at the end", fmtT(r.avg_temp)], ["Clock at start", ghz(r.clock_start)],
+      ["Clock at the end", ghz(r.clock_end)], ["Speed lost", r.clock_drop == null ? "–" : `${Math.max(0, r.clock_drop).toFixed(0)}%`], ["Throttled", `${r.throttled_s} s`]]
+      .map(([k, v]) => `<div class="stat"><div class="label">${k}</div><div class="v">${v}</div></div>`).join("") + (r.note ? `<p class="note">${esc(r.note)}</p>` : "");
+  }
+  if (st.running) setTimeout(pollStress, 2000);
+}
+$("stStart").onclick = async () => {
+  const r = await post("/api/stress", { minutes: +$("stMin").value });
+  if (!r.ok) $("stProg").textContent = "Can't start while a benchmark is running."; else { $("stChip").hidden = true; $("stStats").innerHTML = ""; }
+  pollStress();
+};
+$("stStop").onclick = () => post("/api/stress", { stop: true });
+
+async function pollLarge() {
+  const st = await getJ("/api/largefiles");
+  $("lfScan").disabled = st.running; $("lfScan").textContent = st.files.length || st.done_at ? "Scan again" : "Find large files";
+  $("lfProg").textContent = st.running ? `Scanning… ${st.scanned.toLocaleString()} files checked` : st.done_at ? `Checked ${st.scanned.toLocaleString()} files ${ago(st.done_at)}` : "";
+  if (st.root) $("lfMeta").textContent = `in ${st.root}`;
+  const maxF = Math.max(1, ...st.folders.map(f => f.size));
+  $("lfFolders").innerHTML = st.folders.slice(0, 12).map(f => `<div class="li"><span class="grow ellip">${esc(f.name)}
+    <div class="meter" style="margin-top:5px;height:5px"><i style="width:${f.size / maxF * 100}%;background:var(--s1)"></i></div></span><b>${fmtBytes(f.size)}</b></div>`).join("");
+  $("lfRows").innerHTML = st.files.slice(0, 40).map(f => `<tr><td><div class="ellip" style="max-width:640px" title="${esc(f.path)}">${esc(f.name)}
+    <span class="t muted" style="display:block;font-size:11.5px">${esc(f.path)}</span></div></td><td class="n"><b>${fmtBytes(f.size)}</b></td>
+    <td class="n"><button class="small" data-p="${esc(f.path)}">Show</button></td></tr>`).join("") || (st.running ? "" : `<tr><td colspan="3" class="empty">Click "Find large files" to scan.</td></tr>`);
+  document.querySelectorAll("#lfRows button").forEach(b => b.onclick = () => post("/api/reveal", { path: b.dataset.p }));
+  if (st.running) setTimeout(pollLarge, 2000);
+}
+$("lfScan").onclick = async () => { await post("/api/largefiles"); pollLarge(); };
+
+// ================= other PCs =================
+async function loadPeers() {
+  const peers = await getJ("/api/peers");
+  $("peerCards").innerHTML = peers.map((p, i) => {
+    const head = `<div class="card-h"><h3>${esc(p.name)}</h3><button class="small danger" onclick="removePeer(${i})">Remove</button></div>`;
+    if (!p.ok) return `<div class="card c4 peer">${head}<div class="empty">Offline or unreachable (${esc(p.error || "?")})</div></div>`;
+    const st = (k, v, c) => `<div class="stat"><div class="label">${k}</div><div class="v" ${c ? `style="color:var(${c})"` : ""}>${v}</div></div>`;
+    return `<div class="card c4 peer">${head}<p class="muted" style="margin:-6px 0 12px">${esc(p.host)} · ${esc(p.cpu_name || "")}</p>
+      <div class="stats">${st("CPU", p.cpu == null ? "–" : pct(p.cpu), level(p.cpu ?? 0)[1])}${st("Memory", p.mem == null ? "–" : pct(p.mem), memLevel(p.mem ?? 0)[1])}
+      ${st("CPU temp", fmtT(p.temp), p.temp != null ? tempLevel("cpu", p.temp)[1] : null)}${st("Health", p.health ?? "–")}</div>
+      <dl class="kv" style="grid-template-columns:110px 1fr">${kv([["Battery", p.battery ? `${Math.round(p.battery.percent)}% · ${p.battery.plugged ? "plugged in" : "on battery"}` : null],
+        ["Running for", p.uptime ? fmtDur(p.uptime) : null], ["Drives", (p.disk || []).map(d => `${esc(d.mount)} ${Math.round(d.percent)}% full`).join(" · ")],
+        ["PerfMon", p.version]])}</dl><p class="note"><a href="${esc(p.url)}" target="_blank">Open its dashboard →</a></p></div>`;
+  }).join("") || `<div class="card c12 empty">No other PCs yet.</div>`;
+}
+async function removePeer(i) { await post("/api/peers", { remove: i }); loadPeers(); }
+$("peerAdd").onclick = async () => {
+  $("peerMsg").textContent = "Connecting…";
+  const r = await post("/api/peers", { url: $("peerUrl").value, name: $("peerName").value.trim() });
+  $("peerMsg").textContent = r.ok ? "Added." : r.message;
+  if (r.ok) { $("peerUrl").value = $("peerName").value = ""; loadPeers(); }
+};
+
+// ================= settings =================
+async function loadCfg() { cfg = { units: "C", interval: 1, ...await getJ("/api/settings") }; return cfg; }
+async function saveCfg(patch) { await post("/api/settings", patch); await loadCfg(); loadSettings(); redrawAll(); setLive(paused ? "paused" : "live"); }
+const seg = (id, val) => document.querySelectorAll(`#${id} button`).forEach(b => b.classList.toggle("on", b.dataset.v === String(val)));
+async function loadSettings() {
+  if (document.body.classList.contains("remote")) return;
+  const c = cfg.alerts ? cfg : await loadCfg();
+  seg("setUnits", c.units); seg("setInterval", c.interval); seg("setDays", c.history_days);
+  $("setTray").checked = c.close_to_tray; if (document.activeElement !== $("setPing")) $("setPing").value = c.ping_host;
+  const a = c.alerts;
+  $("alEnabled").checked = a.enabled; $("alThrottle").checked = a.throttle;
+  [["alCpuTemp", "cpu_temp"], ["alCpuLoad", "cpu_load"], ["alCpuMins", "cpu_load_mins"], ["alMem", "mem"], ["alDisk", "disk_free_gb"], ["alBat", "battery_low"]]
+    .forEach(([id, k]) => { if (document.activeElement !== $(id)) $(id).value = a[k]; });
+  $("remEnabled").checked = c.remote.enabled;
+  $("remUrls").innerHTML = c.remote.enabled
+    ? (c.remote.running ? c.remote.urls.map(u => `<div class="li"><span class="mono grow">${esc(u)}</span><button class="small" onclick="navigator.clipboard.writeText('${esc(u)}');this.textContent='Copied'">Copy</button></div>`).join("")
+       || `<p class="muted">No network connection found.</p>` : `<p class="muted" style="color:var(--crit)">Couldn't start: port ${c.remote.port} is in use.</p>`)
+    : "";
+  const al = await getJ("/api/alerts");
+  $("alRecent").innerHTML = al.map(x => `<div class="li"><span class="grow"><b>${esc(x.title)}</b> <span class="muted">${esc(x.text)}</span></span><span class="t">${ago(x.t)}</span></div>`).join("")
+    || `<div class="empty">No alerts yet</div>`;
+}
+document.querySelectorAll("#setUnits button").forEach(b => b.onclick = () => saveCfg({ units: b.dataset.v }));
+document.querySelectorAll("#setInterval button").forEach(b => b.onclick = () => saveCfg({ interval: +b.dataset.v }));
+document.querySelectorAll("#setDays button").forEach(b => b.onclick = () => saveCfg({ history_days: +b.dataset.v }));
+$("setTray").onchange = e => saveCfg({ close_to_tray: e.target.checked });
+$("setPing").onchange = e => saveCfg({ ping_host: e.target.value.trim() });
+$("alEnabled").onchange = e => saveCfg({ alerts: { enabled: e.target.checked } });
+$("alThrottle").onchange = e => saveCfg({ alerts: { throttle: e.target.checked } });
+[["alCpuTemp", "cpu_temp"], ["alCpuLoad", "cpu_load"], ["alCpuMins", "cpu_load_mins"], ["alMem", "mem"], ["alDisk", "disk_free_gb"], ["alBat", "battery_low"]]
+  .forEach(([id, k]) => $(id).onchange = e => saveCfg({ alerts: { [k]: +e.target.value } }));
+$("alTest").onclick = async () => { await post("/api/alerts/test"); $("alTest").textContent = "Sent. Check your notifications"; };
+$("remEnabled").onchange = e => saveCfg({ remote: { enabled: e.target.checked } });
+$("remNew").onclick = () => { if (confirm("Make a new link? Phones and PCs using the old link will lose access.")) saveCfg({ remote: { new_token: true } }); };
+
+// page loaders + light polling for the page on screen
+const PAGE_LOAD = { network: loadNetwork, history: loadHistory, startup: () => loadStartup(false),
+  tools: () => { loadCleanup(); loadPlans(); pollStress(); pollLarge(); }, pcs: loadPeers, settings: loadSettings };
+const PAGE_POLL = { network: [loadNetwork, 5000], history: [loadHistory, 60000], pcs: [loadPeers, 5000], settings: [loadSettings, 15000] };
+let pollTimer = null, curPage = "overview";
+function onPage(page) {
+  curPage = page; clearInterval(pollTimer);
+  PAGE_LOAD[page]?.()?.catch?.(e => console.error(e));
+  const p = PAGE_POLL[page]; if (p) pollTimer = setInterval(() => !paused && p[0]().catch?.(() => {}), p[1]);
+}
 
 // ================= boot =================
 (async () => {
+  if (MINI) { document.body.classList.add("mini"); await loadCfg().catch(() => {}); return connect(); }
   info = await (await fetch("/api/info")).json();
+  if (info.remote) document.body.classList.add("remote");
+  await loadCfg().catch(() => {});
   $("ver").textContent = `v${info.version} · ${info.hostname}`;
   $("hostLine").textContent = `${info.cpu} · ${fmtBytes(info.ram_total, 0)} RAM · live, every second`;
   const hr = new Date().getHours();
@@ -925,7 +1554,7 @@ setInterval(() => checkUpdates(false), 3600 * 1000);
   const hist = await (await fetch("/api/history")).json();
   hist.forEach(render);
   connect();
-  renderSteps({}); pollBench(); loadBenchHistory();
+  if (!info.remote) { renderSteps({}); pollBench(); loadBenchHistory(); }
   if (location.hash) go(location.hash.slice(1));
 })();
 </script>

@@ -25,12 +25,21 @@
 - **Live graphs (last 3 minutes)** — CPU usage (with average, peak and clock speed), RAM and page file, disk read/write, and network download/upload. Hover any graph for exact values at that moment.
 - **Per-core load** — a fill bar for every logical processor.
 - **Temperatures** — CPU package, every P-/E-core, SSD (with its warning/critical limits) and GPU, with a live chart, peak values, a Thermals page listing every sensor, and Normal / Warm / Hot / Critical status. Works out of the box with the installer ([details](#temperature-monitoring)).
-- **Processes** — the top 15 apps by CPU or memory, with usage bars and a name filter.
-- **Storage** — used / free space for every drive.
+- **Processes** — the top 15 apps by CPU, memory, disk & network I/O or open connections, with a name filter and **End task**.
+- **Hardware** — GPU load, clocks, memory, temperature and power for Intel, AMD and NVIDIA; live power draw (CPU package, whole platform, graphics, battery); battery health (capacity left vs. new, wear); **CPU throttling detection**; fan speeds and voltages where the PC reports them.
+- **Storage** — used / free space for every drive, plus **drive health**: life left, temperature, power-on hours, data written, spare blocks, with a Good / Fair / Critical rating.
+- **Network** — Wi-Fi signal, speed, band and security; ping, packet loss and jitter to your router and the internet; which apps are online.
+- **History** — every 10 seconds saved to a local database (1 / 7 / 30 days): CPU, memory, temperatures, battery and power charts for the last hour, day, week or month, a **health score** with plain-language tips, the hungriest apps and minutes spent throttling or maxed out.
+- **Alerts** — Windows notifications when the CPU is too hot, maxed out, memory is full, a drive is almost full, the battery is low, the CPU throttles or a drive's health turns critical. Limits are adjustable.
+- **Startup & events** — startup apps with on/off switches (like Task Manager), boot-to-sign-in time, blue screens and unexpected shutdowns, and apps that crashed or froze in the last 30 days.
+- **Tools** — cleanup (temp files, crash dumps, thumbnail cache, Recycle Bin), large-file finder, power-plan switcher, CPU **stress test** with a cooling verdict, CSV export of history and a printable **system report**.
+- **Tray icon & mini overlay** — closing the window keeps PerfMon in the tray (live CPU % on the icon, alerts keep working); a small always-on-top overlay shows CPU, memory, temperature and network.
+- **Remote view & other PCs** — optionally view this PC's dashboard from a phone or another PC on your network (read-only, link with a secret token), and watch several PCs from one dashboard.
 - **Benchmark** — a ~20 second test of single-core CPU, multi-core CPU, memory bandwidth and disk read/write speed, producing an overall score. Results are saved so you can track scores over time.
-- **GPU** — utilisation, temperature and VRAM are shown automatically on machines with an NVIDIA GPU (`nvidia-smi`).
 - **Built-in updates** — PerfMon tells you when a new version is out and can download, verify and install it for you ([details](#updating)).
-- **Dark and light themes**, native desktop window. Works offline (only the optional update check uses the internet).
+- **Settings** — °C / °F, refresh rate (1, 2 or 5 s), history length, alert limits, tray behaviour. Dark and light themes.
+
+Everything stays on your PC. The only network traffic PerfMon creates on its own is the update check (GitHub) and a small ping every 5 seconds to measure connection quality (`1.1.1.1` by default; change or turn off under Settings).
 
 ## Download & install
 
@@ -157,8 +166,11 @@ If Inno Setup isn't installed, step 5 is skipped and the portable app in `dist/P
 ```
 
 - The UI is a single dependency-free HTML file; charts are drawn on `<canvas>`.
+- `features.py` holds everything beyond the live sampler: settings, the SQLite history, alerts, throttling detection, network quality, Windows events, startup apps, cleanup, large files, power plans, the stress test, exports and remote view. Its endpoints (`/api/summary`, `/api/network`, `/api/events`, `/api/startup`, `/api/cleanup`, `/api/largefiles`, `/api/power-plans`, `/api/stress`, `/api/export`, `/api/settings`, `/api/peers`, …) are served by the same local server.
 - Benchmark CPU and memory tests run in separate worker processes so the app itself doesn't skew the result.
-- Benchmark history is stored in `%LOCALAPPDATA%\PerfMon\benchmarks.json`.
+- Data lives in `%LOCALAPPDATA%\PerfMon\`: `settings.json`, `history.db` (SQLite) and `benchmarks.json`.
+
+**Security.** The dashboard server listens on `127.0.0.1` only and answers only requests addressed to `localhost`/`127.0.0.1` (blocks DNS rebinding). Actions (end task, cleanup, startup changes, settings…) require a custom request header that other websites can't send, so a web page you visit can't trigger them. Remote view, when turned on, is a separate read-only server that needs the secret token from the link; it can't change anything, list files or see startup apps.
 
 ### About the benchmark score
 
@@ -168,7 +180,8 @@ The score is a simple weighted composite (single-core 30%, multi-core 35%, memor
 
 ```
 perfmon/
-├── server.py              # sampler, benchmark, HTTP server, desktop window
+├── server.py              # sampler, sensors, benchmark, HTTP server, window, tray
+├── features.py            # history, alerts, network, events, startup, tools, remote
 ├── static/index.html      # the dashboard UI
 ├── requirements.txt
 ├── run.bat                # run from source
@@ -187,6 +200,8 @@ perfmon/
 `vendor/` (LibreHardwareMonitor and PawnIO downloaded by `build.bat`), `dist/`, `build/` and `installer/` are build output and not committed.
 
 ## Changelog
+
+**1.3.0** — Big feature release. New pages: **Hardware** (GPU for Intel/AMD/NVIDIA, power draw, battery health, throttling detection, fans and voltages), **Network** (Wi-Fi details, ping, packet loss, jitter, apps online), **History** (7-day database, charts, health score with tips, hungriest apps), **Startup & events** (startup apps on/off, boot time, crashes), **Tools** (cleanup, large-file finder, power plans, stress test, CSV export, system report), **Other PCs** and **Settings**. Drive health on the Storage page; disk/network I/O, connections and **End task** on the Processes page. Windows **alerts**, a **tray icon** with live CPU %, close-to-tray, a **mini overlay**, °C/°F and refresh-rate settings, and an optional read-only **remote view**. Fixes: a second program could bind PerfMon's port and take over the dashboard; the server could refuse connections when a page made several requests at once. Hardened the local server against requests from other websites.
 
 **1.2.3** — Fix: the temperature setup card no longer appears now and then while LibreHardwareMonitor is running. Under heavy CPU or memory load LibreHardwareMonitor can reply slowly; PerfMon now polls it in the background with a longer timeout and keeps the last reading for 20 seconds before treating temperatures as unavailable.
 

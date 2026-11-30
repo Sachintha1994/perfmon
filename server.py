@@ -14,6 +14,9 @@ import socket
 import subprocess
 import sys
 import tempfile
+import ctypes
+import re
+import urllib.parse
 import urllib.request
 import threading
 import time
@@ -24,8 +27,10 @@ from pathlib import Path
 
 import psutil
 
+import features
+
 APP_NAME = "PerfMon"
-APP_VERSION = "1.2.3"
+APP_VERSION = "1.3.0"
 HOST, PORT = "127.0.0.1", 8765
 INTERVAL = 1.0          # seconds between samples
 HISTORY = 300           # samples kept for the graphs (5 minutes)
@@ -144,11 +149,18 @@ class Thermals:
         self.ok = fresh
         data = self._data if fresh else None
         if data is None:
-            res = {"source": "none", "sensors": [], "cpu": None, "gpu": None, "disk": None}
+            res = {"source": "none", "sensors": [], "cpu": None, "gpu": None, "disk": None,
+                   "gpus": [], "power": None, "battery_hw": None, "drives": [],
+                   "cpu_clock": None, "tjmax_dist": None, "fans": [], "voltages": []}
             if gpu and gpu.get("temp") is not None:
                 res.update(source="nvidia", gpu=gpu["temp"], sensors=[{
                     "id": "nvidia/0", "hw": gpu["name"], "kind": "gpu", "name": "GPU Core",
                     "value": gpu["temp"], "max": None}])
+            if gpu:
+                res["gpus"] = [{"name": gpu["name"], "load": gpu["util"], "integrated": False,
+                                "temp": gpu.get("temp"), "clock": None, "mem_clock": None,
+                                "power": None, "fan": None, "mem_used": gpu["mem_used"],
+                                "mem_total": gpu["mem_total"], "mem_shared": False}]
             return res
 
         sensors, limits = [], {}
@@ -187,7 +199,152 @@ class Thermals:
         return {"source": "lhm", "sensors": sensors,
                 "cpu": pick("cpu", "cpu package", "core max", "core average", "cpu cores"),
                 "gpu": pick("gpu", "gpu core", "gpu hot spot"),
-                "disk": pick("disk", "composite temperature", "temperature")}
+                "disk": pick("disk", "composite temperature", "temperature"),
+                **hardware_details(data)}
+
+
+# --------------------------------------------------------------------------- #
+# GPU, power, battery and drive health (also from LibreHardwareMonitor)
+# --------------------------------------------------------------------------- #
+def _num(v):
+    """'12.5 W' / '1,054.2 MB' / 'NaN %' -> float or None."""
+    try:
+        x = float(str(v).split()[0].replace(",", ""))
+    except (ValueError, IndexError):
+        return None
+    return None if x != x else x  # NaN
+
+
+def _timespan(v):
+    """'1:45:49' -> seconds."""
+    try:
+        parts = [int(p) for p in str(v).split(":")]
+    except ValueError:
+        return None
+    secs = 0
+    for p in parts:
+        secs = secs * 60 + p
+    return secs or None
+
+
+def hardware_details(data):
+    """Group LHM sensors by hardware, then pull out GPUs, power draw, battery wear and SSD health."""
+    hws = []
+
+    def walk(node, cur=None):
+        if node.get("HardwareId"):
+            icon = (node.get("ImageURL") or "").rsplit("/", 1)[-1].split(".")[0].lower()
+            cur = {"name": node.get("Text"), "kind": _KIND_BY_ICON.get(icon, "other"), "s": []}
+            hws.append(cur)
+        elif node.get("Type") and cur is not None:
+            cur["s"].append((node["Type"], (node.get("Text") or "").strip().lower(), node.get("Value")))
+        for c in node.get("Children", []):
+            walk(c, cur)
+
+    walk(data)
+
+    def get(hw, typ, *names, contains=False):
+        for want in names:
+            for t, n, v in hw["s"]:
+                if t == typ and (want in n if contains else n == want):
+                    x = _num(v)
+                    if x is not None:
+                        return x
+        return None
+
+    def vals(hw, typ, prefix=""):
+        return [x for t, n, v in hw["s"] if t == typ and n.startswith(prefix)
+                for x in [_num(v)] if x is not None]
+
+    gpus = []
+    for hw in (h for h in hws if h["kind"] == "gpu"):
+        load = get(hw, "Load", "gpu core")
+        if load is None:  # Intel/AMD iGPU: busiest Direct3D engine, like Task Manager
+            load = max(vals(hw, "Load", "d3d"), default=None)
+        used = get(hw, "SmallData", "gpu memory used", "d3d dedicated memory used")
+        total = get(hw, "SmallData", "gpu memory total", "d3d dedicated memory total")
+        shared = not total
+        if shared:
+            used = get(hw, "SmallData", "d3d shared memory used")
+            total = get(hw, "SmallData", "d3d shared memory total")
+        gpus.append({
+            "name": hw["name"], "load": load,
+            "integrated": "integrated" in (hw["name"] or "").lower() or "uhd" in (hw["name"] or "").lower()
+                          or shared,
+            "temp": get(hw, "Temperature", "gpu core", "gpu hot spot"),
+            "clock": get(hw, "Clock", "gpu core"),
+            "mem_clock": get(hw, "Clock", "gpu memory"),
+            "power": max(vals(hw, "Power"), default=None),
+            "fan": max(vals(hw, "Fan"), default=None),
+            "mem_used": used, "mem_total": total, "mem_shared": shared,
+        })
+
+    cpu = next((h for h in hws if h["kind"] == "cpu"), None)
+    power = {
+        "cpu": get(cpu, "Power", "cpu package") if cpu else None,
+        "cores": get(cpu, "Power", "cpu cores") if cpu else None,
+        "platform": get(cpu, "Power", "cpu platform") if cpu else None,
+        "gpu": sum(g["power"] for g in gpus if g["power"]) or None,
+    }
+
+    battery = None
+    bat = next((h for h in hws if h["kind"] == "battery"), None)
+    if bat:
+        charging = any(t == "Power" and "charge rate" in n and "discharge" not in n for t, n, _ in bat["s"])
+        battery = {
+            "name": bat["name"], "charging": charging,
+            "rate": get(bat, "Power", "charge rate", "discharge rate"),
+            "voltage": get(bat, "Voltage", "voltage"),
+            "level": get(bat, "Level", "charge level"),
+            "wear": get(bat, "Level", "degradation level"),
+            "design": get(bat, "Energy", "designed capacity"),
+            "full": get(bat, "Energy", "fully-charged capacity", "full charged capacity"),
+            "remaining": get(bat, "Energy", "remaining capacity"),
+            "time_left": next((_timespan(v) for t, n, v in bat["s"] if t == "TimeSpan"), None),
+        }
+        power["battery"] = battery["rate"]
+
+    drives = []
+    for hw in (h for h in hws if h["kind"] == "disk"):
+        life = get(hw, "Level", "life", "remaining life")
+        spare = get(hw, "Level", "available spare")
+        spare_min = get(hw, "Level", "available spare threshold")
+        crit_flag = (life is not None and life < 10) or (
+            spare is not None and spare_min is not None and spare <= spare_min)
+        status = (None if life is None and spare is None else
+                  "Critical" if crit_flag else "Fair" if life is not None and life < 50 else "Good")
+        drives.append({
+            "name": hw["name"], "status": status, "life": life,
+            "used": get(hw, "Level", "percentage used"),
+            "spare": spare, "spare_min": spare_min,
+            "temp": get(hw, "Temperature", "composite temperature", "temperature"),
+            "warn": get(hw, "Temperature", "warning temperature"),
+            "crit": get(hw, "Temperature", "critical temperature"),
+            "hours": get(hw, "Factor", "power on hours", "power-on hours", contains=True),
+            "cycles": get(hw, "Factor", "power on count", "power cycle count", contains=True),
+            "read_gb": get(hw, "Data", "data read", "total bytes read"),
+            "written_gb": get(hw, "Data", "data written", "total bytes written"),
+            "size_gb": get(hw, "Data", "total space"),
+            "free_gb": get(hw, "Data", "free space"),
+            "activity": get(hw, "Load", "total activity"),
+        })
+
+    # average core clock (for throttling detection) and headroom to the CPU's thermal limit
+    cpu_clock = tjmax_dist = None
+    if cpu:
+        cc = [x for t, n, v in cpu["s"] if t == "Clock" and "core" in n for x in [_num(v)] if x]
+        cpu_clock = sum(cc) / len(cc) if cc else None
+        dd = [x for t, n, v in cpu["s"] if t == "Temperature" and "distance to tjmax" in n
+              for x in [_num(v)] if x is not None]
+        tjmax_dist = min(dd) if dd else None
+
+    fans = [{"hw": h["name"], "name": n.title(), "rpm": x} for h in hws for t, n, v in h["s"]
+            if t == "Fan" for x in [_num(v)] if x is not None]
+    volts = [{"hw": h["name"], "name": n.title(), "v": x} for h in hws for t, n, v in h["s"]
+             if t == "Voltage" for x in [_num(v)] if x is not None]
+
+    return {"gpus": gpus, "power": power, "battery_hw": battery, "drives": drives,
+            "cpu_clock": cpu_clock, "tjmax_dist": tjmax_dist, "fans": fans, "voltages": volts}
 
 # --------------------------------------------------------------------------- #
 # Sampler
@@ -212,23 +369,40 @@ class Sampler(threading.Thread):
         # Reuse Process objects between samples so cpu_percent() has a baseline.
         seen, items = {}, []
         ncpu = psutil.cpu_count() or 1
-        for p in psutil.process_iter(["name", "memory_info"]):
+        now = time.monotonic()
+        dt = max(now - getattr(self, "_io_t", now - 1), 0.5)
+        self._io_t, prev_io, io_now = now, getattr(self, "_io", {}), {}
+        self._conn_tick = getattr(self, "_conn_tick", 0) + 1
+        if self._conn_tick % 3 == 1:  # every ~6 s: open connections per app
+            self._conns = features.app_connections()
+        conns = getattr(self, "_conns", {})
+        for p in psutil.process_iter(["name", "memory_info", "io_counters"]):
             try:
                 proc = self._procs.get(p.pid, p)
                 cpu = proc.cpu_percent(None)
                 seen[p.pid] = proc
                 if p.pid == 0:  # System Idle Process
                     continue
-                mi = p.info["memory_info"]
+                mi, io = p.info["memory_info"], p.info["io_counters"]
+                rate = None
+                if io:
+                    io_now[p.pid] = (io.read_bytes, io.write_bytes)
+                    if p.pid in prev_io:
+                        r0, w0 = prev_io[p.pid]
+                        rate = (max(io.read_bytes - r0, 0) / dt, max(io.write_bytes - w0, 0) / dt)
                 items.append({"pid": p.pid, "name": p.info["name"] or "?",
                               "cpu": round(cpu / ncpu, 1),
-                              "mem": mi.rss if mi else 0})
+                              "mem": mi.rss if mi else 0,
+                              "io_r": rate[0] if rate else 0, "io_w": rate[1] if rate else 0,
+                              "conns": conns.get(p.pid, 0)})
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 continue
-        self._procs = seen
+        self._procs, self._io = seen, io_now
         by_cpu = sorted(items, key=lambda i: i["cpu"], reverse=True)[:n]
         by_mem = sorted(items, key=lambda i: i["mem"], reverse=True)[:n]
-        return by_cpu, by_mem, len(items)
+        by_io = sorted(items, key=lambda i: i["io_r"] + i["io_w"], reverse=True)[:n]
+        by_net = sorted((i for i in items if i["conns"]), key=lambda i: i["conns"], reverse=True)[:n]
+        return by_cpu, by_mem, len(items), by_io, by_net
 
     def _gpu(self):
         if not self._nvidia:
@@ -301,17 +475,22 @@ class Sampler(threading.Thread):
         }
         # heavier stuff every 2nd tick
         if tick % 2 == 0 or self.latest is None:
-            by_cpu, by_mem, count = self._top_processes()
-            snap.update(procs_cpu=by_cpu, procs_mem=by_mem, proc_count=count,
-                        partitions=self._partitions(), gpu=self._gpu())
+            by_cpu, by_mem, count, by_io, by_net = self._top_processes()
+            snap.update(procs_cpu=by_cpu, procs_mem=by_mem, proc_count=count, procs_io=by_io,
+                        procs_net=by_net, partitions=self._partitions(), gpu=self._gpu())
         else:
-            for k in ("procs_cpu", "procs_mem", "proc_count", "partitions", "gpu"):
+            for k in ("procs_cpu", "procs_mem", "proc_count", "procs_io", "procs_net", "partitions", "gpu"):
                 snap[k] = self.latest.get(k)
         snap["temps"] = self.thermals.read(snap.get("gpu"))
+        snap["throttle"] = self.throttle.check(snap)
+        if netq:
+            snap["netq"] = netq.state()
+        snap["alerts"] = list(alerts.recent)[:5] if alerts else []
         return snap
 
     def run(self):
         tick = 0
+        self.throttle = features.Throttle()
         while True:
             start = time.monotonic()
             try:
@@ -321,10 +500,17 @@ class Sampler(threading.Thread):
                     self.history.append(snap)
                     self.seq += 1
                     self.cond.notify_all()
+                for hook in (alerts and alerts.check, store and store.add):
+                    if hook:
+                        try:
+                            hook(snap)
+                        except Exception as e:
+                            print("hook error:", e)
             except Exception as e:  # never let the sampler die
                 print("sampler error:", e)
             tick += 1
-            time.sleep(max(0, INTERVAL - (time.monotonic() - start)))
+            interval = settings.get("interval") if settings else INTERVAL
+            time.sleep(max(0, interval - (time.monotonic() - start)))
 
 
 def cpu_name():
@@ -594,9 +780,21 @@ class Bench:
 # HTTP
 # --------------------------------------------------------------------------- #
 sampler = None
+settings = store = alerts = netq = None   # set up in main()
+tray = None
+
+
+def latest_snap():
+    return sampler.latest if sampler else None
+
+
+def current_health():
+    return features.health_score(store.summary(24), latest_snap(), features._EV_CACHE["data"])
 
 
 class Handler(BaseHTTPRequestHandler):
+    remote = False  # RemoteHandler: read-only LAN access with a token
+
     def log_message(self, *a):
         pass
 
@@ -605,19 +803,95 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
+    def _body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if not n or n > 65536:
+            return {}
+        try:
+            return json.loads(self.rfile.read(n).decode("utf-8"))
+        except ValueError:
+            return {}
+
+    def _local_ok(self):
+        """Block DNS-rebinding: only answer requests addressed to this machine by loopback name."""
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]").lower()
+        return host in ("127.0.0.1", "localhost", "::1")
+
+    def _query(self):
+        return urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+
+    def _route(self):
+        return urllib.parse.urlparse(self.path).path
+
     def do_GET(self):
-        if self.path in ("/", "/index.html"):
+        if not self.remote and not self._local_ok():
+            return self.send_error(403)
+        path, q = self._route(), self._query()
+        if self.remote:
+            token = (q.get("token") or [None])[0] or self._cookie_token()
+            if not features.token_ok(token, settings.get("remote", "token")):
+                return self.send_error(403, "Open the link shown in PerfMon's Settings on the other PC.")
+            if path not in ("/", "/index.html", "/stream", "/api/info", "/api/history", "/api/peer",
+                            "/api/summary", "/api/settings"):
+                return self.send_error(403)
+        if path in ("/", "/index.html"):
             body = (STATIC / "index.html").read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
+            if self.remote and q.get("token"):
+                self.send_header("Set-Cookie", f"pmtoken={q['token'][0]}; HttpOnly; SameSite=Strict; Path=/")
             self.end_headers()
             self.wfile.write(body)
-        elif self.path == "/api/info":
-            self._json(system_info())
+        elif path == "/api/info":
+            self._json({**system_info(), "remote": self.remote})
+        elif path == "/api/settings":
+            s = json.loads(json.dumps(settings.data))
+            if self.remote:
+                s = {"units": s["units"]}
+            else:
+                port = settings.get("remote", "port")
+                s["remote"]["urls"] = [f"http://{ip}:{port}/?token={s['remote']['token']}" for ip in features.lan_ips()]
+                s["remote"]["running"] = remote_server is not None
+            self._json(s)
+        elif path == "/api/history/range":
+            hours = float((q.get("hours") or ["24"])[0])
+            self._json(store.range(max(0.25, min(hours, 24 * 30))))
+        elif path == "/api/summary":
+            hours = float((q.get("hours") or ["24"])[0])
+            self._json({**store.summary(max(1, min(hours, 24 * 30))), "health": current_health()})
+        elif path == "/api/alerts":
+            self._json(list(alerts.recent))
+        elif path == "/api/network":
+            self._json(netq.state(series=True))
+        elif path == "/api/events":
+            self._json(features.windows_events(force="force" in q))
+        elif path == "/api/startup":
+            self._json(features.startup_apps())
+        elif path == "/api/cleanup":
+            self._json(features.Cleanup.state)
+        elif path == "/api/largefiles":
+            self._json(features.LargeFiles.state)
+        elif path == "/api/power-plans":
+            self._json(features.power_plans())
+        elif path == "/api/stress":
+            self._json(features.Stress.state)
+        elif path == "/api/peer":
+            self._json(features.peer_summary(latest_snap(), system_info(), current_health()))
+        elif path == "/api/peers":
+            peers = settings.get("peers")
+            res = [None] * len(peers)
+
+            def one(i, p):
+                res[i] = {**p, **features.fetch_peer(p["api"])}
+            ts = [threading.Thread(target=one, args=(i, p)) for i, p in enumerate(peers)]
+            [t.start() for t in ts]
+            [t.join(6) for t in ts]
+            self._json([{k: v for k, v in (r or {}).items() if k != "api"} for r in res])
         elif self.path == "/api/history":
             with sampler.cond:
                 self._json(list(sampler.history))
@@ -633,7 +907,7 @@ class Handler(BaseHTTPRequestHandler):
                         "connected": sampler.thermals.ok, "url": LHM_URL})
         elif self.path == "/api/benchmark/history":
             self._json(load_bench_history())
-        elif self.path == "/stream":
+        elif path == "/stream":
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-cache")
@@ -652,7 +926,89 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
+    def _cookie_token(self):
+        m = re.search(r"(?:^|;\s*)pmtoken=([^;]+)", self.headers.get("Cookie") or "")
+        return m and m.group(1)
+
     def do_POST(self):
+        # Actions only from PerfMon's own page: a custom header can't be sent cross-site
+        # without a CORS preflight, which this server never approves.
+        if self.remote or not self._local_ok() or self.headers.get("X-PerfMon") != "1":
+            return self.send_error(403)
+        body = self._body()
+        route = self._route()
+        if route == "/api/settings":
+            settings.update(body)
+            apply_settings()
+            return self._json({"ok": True})
+        if route == "/api/proc/kill":
+            ok, msg = features.end_task(body.get("pid"))
+            return self._json({"ok": ok, "message": msg}, 200 if ok else 400)
+        if route == "/api/startup":
+            ok, msg = features.set_startup(str(body.get("id", "")), bool(body.get("enabled")))
+            return self._json({"ok": ok, "message": msg}, 200 if ok else 400)
+        if route == "/api/cleanup":
+            if body.get("scan"):
+                return self._json({"started": features.Cleanup.start_scan()})
+            keys = [k for k in body.get("keys", []) if isinstance(k, str)]
+            res = features.cleanup_run(keys)
+            features.Cleanup.state["result"] = res
+            store.log_event("cleanup", f"Freed {res['freed'] / 1e6:.0f} MB")
+            features.Cleanup.start_scan()  # refresh the numbers
+            return self._json(res)
+        if route == "/api/largefiles":
+            return self._json({"started": features.LargeFiles.start()})
+        if route == "/api/reveal":
+            p = str(body.get("path", ""))
+            if not features.LargeFiles.can_reveal(p):
+                return self._json({"ok": False}, 400)
+            features.reveal(p)
+            return self._json({"ok": True})
+        if route == "/api/power-plans":
+            return self._json({"ok": features.set_power_plan(str(body.get("guid", "")))})
+        if route == "/api/stress":
+            if body.get("stop"):
+                features.Stress.stop()
+                return self._json({"ok": True})
+            ok = features.Stress.start(body.get("minutes", 5), latest_snap, lambda: Bench.state["running"])
+            return self._json({"started": ok}, 202 if ok else 409)
+        if route == "/api/export":
+            try:
+                if body.get("kind") == "csv":
+                    path = features.export_csv(store, max(1, min(float(body.get("hours", 24)), 24 * 30)))
+                    features.reveal(path)
+                else:
+                    path = features.export_report(system_info(), latest_snap(), store.summary(24), current_health(),
+                                                  features.windows_events(), load_bench_history())
+                    webbrowser.open(path.as_uri())
+                return self._json({"ok": True, "path": str(path)})
+            except OSError as e:
+                return self._json({"ok": False, "message": str(e)}, 500)
+        if route == "/api/peers":
+            peers = settings.get("peers")
+            if body.get("remove") is not None:
+                peers = [p for i, p in enumerate(peers) if i != body["remove"]]
+            else:
+                urls = features.normalize_peer_url(str(body.get("url", "")))
+                if not urls:
+                    return self._json({"ok": False, "message": "Paste the full link from the other PC's Settings page "
+                                                              "(it ends with ?token=…)."}, 400)
+                info = features.fetch_peer(urls[0])
+                if not info["ok"]:
+                    return self._json({"ok": False, "message": f"Couldn't reach that PC ({info['error']}). "
+                                                              "Check it's on, remote view is on, and the firewall allows it."}, 400)
+                peers = peers + [{"name": str(body.get("name") or info.get("host") or "PC")[:60],
+                                  "api": urls[0], "url": urls[1]}]
+            with settings.lock:
+                settings.data["peers"] = peers
+                settings.save()
+            return self._json({"ok": True})
+        if route == "/api/alerts/test":
+            notify("PerfMon alerts are working", "You'll get notifications like this when something needs attention.")
+            return self._json({"ok": True})
+        if route == "/api/overlay":
+            toggle_overlay()
+            return self._json({"ok": True})
         if self.path == "/api/update/install":
             started = Updater.install()
             return self._json({"started": started}, 202 if started else 409)
@@ -665,49 +1021,223 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"started": False, "reason": "not_installed"}, 404)
             return self._json({"started": True, "via": how})
         if self.path == "/api/benchmark":
+            if features.Stress.state["running"]:
+                return self._json({"started": False}, 409)
             started = Bench.start()
             self._json({"started": started}, 202 if started else 409)
         else:
             self.send_error(404)
 
 
+class ExclusiveServer(ThreadingHTTPServer):
+    # HTTPServer sets SO_REUSEADDR, which on Windows lets a second program bind the same port
+    # and steal connections. Use an exclusive bind instead.
+    allow_reuse_address = False
+    daemon_threads = True
+    request_queue_size = 64  # default 5: pages that fire several requests at once got "connection refused"
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+class RemoteHandler(Handler):
+    remote = True
+
+
 def make_server():
     for port in (PORT, 0):  # fall back to any free port if 8765 is taken
         try:
-            srv = ThreadingHTTPServer((HOST, port), Handler)
-            srv.daemon_threads = True
-            return srv
+            return ExclusiveServer((HOST, port), Handler)
         except OSError:
             continue
     raise RuntimeError("could not bind a local port")
 
 
+remote_server = None
+
+
+def apply_settings():
+    """Start or stop the LAN remote view to match settings."""
+    global remote_server
+    want = settings.get("remote", "enabled")
+    if want and remote_server is None:
+        try:
+            remote_server = ExclusiveServer(("0.0.0.0", settings.get("remote", "port")), RemoteHandler)
+            threading.Thread(target=remote_server.serve_forever, daemon=True).start()
+        except OSError as e:
+            print("remote view unavailable:", e)
+    elif not want and remote_server is not None:
+        srv, remote_server = remote_server, None
+        threading.Thread(target=srv.shutdown, daemon=True).start()
+
+
+# --------------------------------------------------------------------------- #
+# Desktop shell: window, tray icon, mini overlay, notifications
+# --------------------------------------------------------------------------- #
+APP_URL = None
+main_window = overlay_window = None
+quitting = False
+
+
+def notify(title, text):
+    """Windows notification: through the tray icon if there is one, else a PowerShell toast."""
+    if tray is not None:
+        try:
+            tray.notify(text, title)
+            return
+        except Exception:
+            pass
+    ps = ("$t=[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime];"
+          "$x=$t::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02);"
+          "$n=$x.GetElementsByTagName('text');$n.Item(0).InnerText=$env:PM_T;$n.Item(1).InnerText=$env:PM_B;"
+          "$t::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe')"
+          ".Show([Windows.UI.Notifications.ToastNotification]::new($x))")
+    subprocess.Popen(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ps],
+                     env={**os.environ, "PM_T": title, "PM_B": text}, creationflags=_NO_WINDOW)
+
+
+def show_main():
+    if main_window is not None:
+        main_window.show()
+        main_window.restore()
+    else:
+        webbrowser.open(APP_URL)
+
+
+def toggle_overlay():
+    global overlay_window
+    try:
+        import webview
+    except ImportError:
+        return webbrowser.open(APP_URL + "/#mini")
+    if overlay_window is not None:
+        w, overlay_window = overlay_window, None
+        w.destroy()
+        return
+    overlay_window = webview.create_window(
+        "PerfMon mini", APP_URL + "/#mini", width=250, height=176, resizable=False, frameless=True,
+        easy_drag=True, on_top=True, background_color="#0a0e1a",
+        x=max(0, _screen_w() - 270), y=40)
+
+    def gone():
+        global overlay_window
+        overlay_window = None
+    overlay_window.events.closed += gone
+
+
+def _screen_w():
+    try:
+        return ctypes.windll.user32.GetSystemMetrics(0)
+    except Exception:
+        return 1600
+
+
+def quit_app():
+    global quitting
+    quitting = True
+    if tray is not None:
+        tray.stop()
+    for w in (overlay_window, main_window):
+        try:
+            w and w.destroy()
+        except Exception:
+            pass
+    os._exit(0)
+
+
+def _tray_image(cpu):
+    from PIL import Image, ImageDraw, ImageFont
+    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    color = (236, 79, 80) if cpu >= 90 else (255, 138, 61) if cpu >= 70 else (77, 141, 255)
+    d.rounded_rectangle((0, 0, 63, 63), 14, fill=color)
+    try:
+        font = ImageFont.truetype("segoeuib.ttf", 34 if cpu < 100 else 27)
+    except OSError:
+        font = ImageFont.load_default()
+    d.text((32, 33), f"{cpu:.0f}", fill="white", font=font, anchor="mm")
+    return img
+
+
+def start_tray():
+    """Tray icon showing live CPU %, with Open / Mini overlay / Quit."""
+    global tray
+    try:
+        import pystray
+    except ImportError:
+        return
+    menu = pystray.Menu(pystray.MenuItem("Open PerfMon", lambda: show_main(), default=True),
+                        pystray.MenuItem("Mini overlay", lambda: toggle_overlay()),
+                        pystray.Menu.SEPARATOR,
+                        pystray.MenuItem("Quit PerfMon", lambda: quit_app()))
+    tray = pystray.Icon(APP_NAME, _tray_image(0), APP_NAME, menu)
+
+    def refresh():
+        while tray is not None:
+            s = latest_snap()
+            if s:
+                t = (s.get("temps") or {}).get("cpu")
+                try:
+                    tray.icon = _tray_image(s["cpu"])
+                    tray.title = (f"{APP_NAME} · CPU {s['cpu']:.0f}% · RAM {s['mem']['percent']:.0f}%"
+                                  + (f" · {t:.0f} °C" if t else ""))
+                except Exception:
+                    pass
+            time.sleep(2)
+    threading.Thread(target=refresh, daemon=True).start()
+    threading.Thread(target=tray.run, daemon=True).start()
+
+
 def main():
-    global sampler
+    global sampler, settings, store, alerts, netq, APP_URL, main_window
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    settings = features.Settings(DATA_DIR / "settings.json")
+    store = features.History(DATA_DIR / "history.db", settings)
+    alerts = features.Alerts(settings, store, notify)
+    netq = features.NetQuality(settings)
+    netq.start()
     sampler = Sampler()
     sampler.start()
     srv = make_server()
-    url = f"http://{HOST}:{srv.server_address[1]}"
+    APP_URL = url = f"http://{HOST}:{srv.server_address[1]}"
     if "--page" in sys.argv[:-1]:  # e.g. --page thermals
         url += "/#" + sys.argv[sys.argv.index("--page") + 1]
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     threading.Thread(target=autostart_sensors, daemon=True).start()
     threading.Thread(target=update_checker, daemon=True).start()
+    threading.Thread(target=lambda: (time.sleep(20), features.windows_events()), daemon=True).start()
+    apply_settings()
 
     use_browser = "--browser" in sys.argv or os.environ.get("PERFMON_BROWSER") == "1"
     if os.environ.get("PERFMON_NO_BROWSER") == "1":
         print(f"{APP_NAME} running at {url}")
         threading.Event().wait()
         return
+    start_tray()
     if not use_browser:
         try:
             import webview
+            minimized = "--minimized" in sys.argv
             # open maximized: always fits the screen, whatever the display scaling
-            webview.create_window(f"{APP_NAME} — Performance Monitor", url,
-                                  width=1440, height=900, min_size=(980, 600), maximized=True,
-                                  background_color="#0a0e1a")
+            main_window = webview.create_window(f"{APP_NAME} — Performance Monitor", url,
+                                                width=1440, height=900, min_size=(980, 600), maximized=True,
+                                                hidden=minimized, background_color="#0a0e1a")
+
+            def on_closing():
+                # keep running in the tray (alerts keep working) unless the user chose otherwise
+                if not quitting and tray is not None and settings.get("close_to_tray"):
+                    main_window.hide()
+                    if not getattr(on_closing, "told", False):
+                        on_closing.told = True
+                        notify(APP_NAME, "PerfMon is still running in the tray. Right-click its icon to quit.")
+                    return False
+                quit_app()
+            main_window.events.closing += on_closing
             webview.start()
-            return  # window closed -> exit app
+            quit_app()
+            return
         except Exception as e:  # no WebView2 etc. -> fall back to browser
             print("desktop window unavailable, using browser:", e)
     print(f"{APP_NAME} running at {url}  (Ctrl+C to stop)")
