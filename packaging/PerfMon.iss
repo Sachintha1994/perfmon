@@ -2,7 +2,7 @@
 ; this directly (it prepares dist\PerfMon\ and vendor\ first).
 
 #define AppName "PerfMon"
-#define AppVersion "1.2.3"
+#define AppVersion "1.3.0"
 #define AppExe "PerfMon.exe"
 
 [Setup]
@@ -33,7 +33,7 @@ MinVersion=10.0.17763
 [Tasks]
 Name: "sensors"; Description: "Enable temperature monitoring (installs LibreHardwareMonitor and the PawnIO sensor driver)"; GroupDescription: "Temperatures:"
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional shortcuts:"
-Name: "startup"; Description: "Start PerfMon when I sign in to Windows"; GroupDescription: "Startup:"; Flags: unchecked
+Name: "startup"; Description: "Start PerfMon in the tray when I sign in to Windows"; GroupDescription: "Startup:"; Flags: unchecked
 
 [Files]
 Source: "..\dist\PerfMon\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -49,7 +49,7 @@ Source: "licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
-Name: "{userstartup}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: startup
+Name: "{userstartup}\{#AppName}"; Filename: "{app}\{#AppExe}"; Parameters: "--minimized"; Tasks: startup
 
 [Run]
 Filename: "{tmp}\PawnIO_setup.exe"; Parameters: "-install -silent"; StatusMsg: "Installing the PawnIO sensor driver..."; Tasks: sensors; Check: not PawnIOInstalled; Flags: waituntilterminated

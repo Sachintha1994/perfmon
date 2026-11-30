@@ -15,6 +15,7 @@ python packaging\make_icon.py || goto :fail
 echo [4/5] Building PerfMon.exe...
 python -m PyInstaller --noconfirm --clean --windowed --name PerfMon ^
   --icon packaging\icon.ico --add-data "static;static" ^
+  --hidden-import pystray._win32 ^
   --distpath dist --workpath build server.py || goto :fail
 
 echo [5/5] Building installer...
