@@ -83,7 +83,7 @@ PerfMon checks GitHub for a newer release shortly after it starts and every few 
 - an **Update to vX.Y.Z** button appears at the bottom of the sidebar, and
 - the **System** page shows an **Updates** card with **Download & install**, a link to what's new, and **Check for updates** to check right away.
 
-**Download & install** downloads `PerfMon-Setup.exe` from the latest GitHub release and checks it against the SHA-256 that GitHub publishes for the file. If it doesn't match, the file is deleted and nothing is installed. Then it starts the installer, which asks for administrator permission once. PerfMon closes, is upgraded in place with your previous setup choices, and reopens on the new version.
+**Download & install** downloads `PerfMon-Setup.exe` from the latest GitHub release and checks it twice: against the SHA-256 that GitHub publishes for the file, and against the release's Ed25519 signature (`PerfMon-Setup.exe.sig`). The signing key is kept offline by the maintainer and never touches GitHub, so even someone who took over the GitHub account couldn't publish an installer that PerfMon would run. If either check fails, the file is deleted and nothing is installed. (From 1.4.0 on, unsigned updates are refused. Versions 1.2.2–1.3.2 only check the SHA-256.) Then it starts the installer, which asks for administrator permission once. PerfMon closes, is upgraded in place with your previous setup choices, and reopens on the new version.
 
 The update check is a single anonymous request to the public GitHub API (`api.github.com/repos/Sachintha1994/perfmon/releases/latest`). No data about your computer is sent. If you're offline, the check just fails quietly. You can always update manually by running the newest installer from the [download link](https://github.com/Sachintha1994/perfmon/releases/latest/download/PerfMon-Setup.exe).
 
@@ -151,6 +151,13 @@ This will:
 
 If Inno Setup isn't installed, step 5 is skipped and the portable app in `dist/PerfMon/` still works.
 
+**Signing releases.** After building the installer, `build.bat` signs it with the release key (`packaging/sign_release.py sign-build`), writing `installer/PerfMon-Setup-<version>.exe.sig`. Upload that file to the GitHub release as **`PerfMon-Setup.exe.sig`**, next to `PerfMon-Setup.exe`. Without it, installed copies won't offer **Download & install**.
+
+- The private key lives at `%USERPROFILE%\.perfmon-signing\release.key` (or `PERFMON_SIGNING_KEY`), readable only by your Windows account. Keep an offline backup (USB stick, password manager). It must never be committed; `.gitignore` excludes `*.key` and `*.pem`.
+- The matching public key is `UPDATE_PUBLIC_KEY` in `server.py`. Signing refuses to run if the two don't match.
+- If the key is ever lost, existing installs can't be updated in-app; users would need to install a new version manually. If it's ever leaked, publish a release with a new public key straight away.
+- One-time setup on a new machine: `python packaging\sign_release.py keygen`, then put the printed public key in `server.py`.
+
 ## How it works
 
 ```
@@ -183,7 +190,7 @@ If Inno Setup isn't installed, step 5 is skipped and the portable app in `dist/P
 - Benchmark CPU and memory tests run in separate worker processes so the app itself doesn't skew the result.
 - Data lives in `%LOCALAPPDATA%\PerfMon\`: `settings.json`, `history.db` (SQLite) and `benchmarks.json`.
 
-**Security.** The dashboard server listens on `127.0.0.1` only and answers only requests addressed to `localhost`/`127.0.0.1` (blocks DNS rebinding). Actions (end task, cleanup, startup changes, settings…) require a custom request header that other websites can't send, so a web page you visit can't trigger them. Remote view, when turned on, is a separate read-only server that needs the secret token from the link; it can't change anything, list files or see startup apps.
+**Security.** The dashboard server listens on `127.0.0.1` only and answers only requests addressed to `localhost`/`127.0.0.1` (blocks DNS rebinding). Each launch creates a random secret that only PerfMon's own window receives (it's swapped for an `HttpOnly` cookie and removed from the address bar), and every request must carry it, so other users or programs on the same PC can't read your data or use its actions. Actions (end task, cleanup, startup changes, settings…) require a custom request header that other websites can't send, so a web page you visit can't trigger them. Remote view, when turned on, is a separate read-only server that needs the secret token from the link; it can't change anything, list files or see startup apps.
 
 ### About the benchmark score
 
@@ -213,6 +220,8 @@ perfmon/
 `vendor/` (LibreHardwareMonitor and PawnIO downloaded by `build.bat`), `dist/`, `build/` and `installer/` are build output and not committed.
 
 ## Changelog
+
+**1.4.0** — Security. In-app updates are now verified with an Ed25519 signature from a key kept offline, so a compromised GitHub account can't push an installer that PerfMon would run; unsigned updates are refused. The local dashboard now requires a per-launch secret that only PerfMon's own window gets, so other users or programs on the same PC can't read its data or end apps, clean files or change settings through it.
 
 **1.3.2** — Hardware page: the CPU speed & throttling card now has a live chart of the average core clock against the best clock seen under load, so throttling shows as the clock line falling below the reference.
 

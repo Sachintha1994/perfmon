@@ -28,6 +28,11 @@ if not exist "%ISCC%" (
 )
 "%ISCC%" /Q packaging\PerfMon.iss || goto :fail
 
+rem Sign the installer for the in-app updater (key kept outside the repo; see packaging\sign_release.py)
+python packaging\sign_release.py sign-build || (
+  echo WARNING: installer not signed. Installed copies of PerfMon will refuse it as an update.
+)
+
 echo.
 echo Done. Installer: %~dp0installer\
 goto :eof

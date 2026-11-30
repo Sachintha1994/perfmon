@@ -17,3 +17,7 @@ venv/
 .idea/
 Thumbs.db
 .DS_Store
+
+# release signing key: never commit
+*.key
+*.pem

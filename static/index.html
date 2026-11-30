@@ -1277,7 +1277,7 @@ function showUpdate(info) {
     $("updTitle").textContent = `PerfMon ${info.latest} is available`;
     const size = info.asset?.size ? ` · ${fmtBytes(info.asset.size)}` : "";
     $("updText").textContent = info.can_install
-      ? `You have ${info.current}. The installer is downloaded from GitHub, checked against its SHA-256${size}, then PerfMon restarts on the new version (approve the Windows prompt).`
+      ? `You have ${info.current}. The installer is downloaded from GitHub, checked against its SHA-256 and the PerfMon release signature${size}, then PerfMon restarts on the new version (approve the Windows prompt).`
       : `You have ${info.current}. Download the new installer from the release page.`;
     btn.hidden = false; btn.textContent = info.can_install ? `Download & install v${info.latest}` : "Open download page";
   } else {
@@ -1296,7 +1296,7 @@ async function pollInstall() {
   const m = $("updMeter"), bar = $("updBar"), t = $("updText");
   if (st.phase === "downloading") { m.hidden = false; bar.style.width = (st.total ? st.done / st.total * 100 : 5) + "%";
     t.textContent = `Downloading… ${fmtBytes(st.done)}${st.total ? " of " + fmtBytes(st.total) : ""}`; }
-  else if (st.phase === "verifying") t.textContent = "Verifying the download (SHA-256)…";
+  else if (st.phase === "verifying") t.textContent = "Verifying the download (SHA-256 and signature)…";
   else if (st.phase === "launching" || st.phase === "closing") { bar.style.width = "100%";
     t.textContent = "Starting the installer. Approve the Windows prompt; PerfMon will close and reopen on the new version."; return; }
   else if (st.phase === "error") { m.hidden = true; t.textContent = "Update failed: " + st.error; $("updInstall").disabled = false; return; }
