@@ -39,6 +39,19 @@
 - **Built-in updates** — PerfMon tells you when a new version is out and can download, verify and install it for you ([details](#updating)).
 - **Settings** — °C / °F, refresh rate (1, 2 or 5 s), history length, alert limits, tray behaviour. Dark and light themes.
 
+### Screenshots
+
+<table>
+  <tr>
+    <td><img src="docs/hardware.png" alt="Hardware page: GPU load and memory, live power draw chart, battery health, CPU throttling status, fans and voltages"><br><sub><b>Hardware</b> · GPU, power draw, battery health, throttling</sub></td>
+    <td><img src="docs/history.png" alt="History page: health score with tips, 24-hour summary, CPU and memory chart, temperature and battery charts"><br><sub><b>History</b> · health score, summary and long-term charts</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/network.png" alt="Network page: Wi-Fi signal and details, ping chart to the router and internet, apps using the internet, per-app I/O"><br><sub><b>Network</b> · Wi-Fi, ping, packet loss, apps online</sub></td>
+    <td><img src="docs/tools.png" alt="Tools page: cleanup with sizes per category, power plan switcher, export buttons and the stress test"><br><sub><b>Tools</b> · cleanup, power plans, stress test, export</sub></td>
+  </tr>
+</table>
+
 Everything stays on your PC. The only network traffic PerfMon creates on its own is the update check (GitHub) and a small ping every 5 seconds to measure connection quality (`1.1.1.1` by default; change or turn off under Settings).
 
 ## Download & install
