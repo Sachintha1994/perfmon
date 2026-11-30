@@ -25,7 +25,7 @@ from pathlib import Path
 import psutil
 
 APP_NAME = "PerfMon"
-APP_VERSION = "1.2.2"
+APP_VERSION = "1.2.3"
 HOST, PORT = "127.0.0.1", 8765
 INTERVAL = 1.0          # seconds between samples
 HISTORY = 300           # samples kept for the graphs (5 minutes)
@@ -115,24 +115,34 @@ def autostart_sensors():
 class Thermals:
     """Polls LibreHardwareMonitor; falls back to NVIDIA GPU temp if that's all there is."""
 
+    # LHM can answer slowly when the PC is under heavy CPU/memory load. Poll it on its own
+    # thread (so the sampler never stalls) and keep the last good reading for a grace period,
+    # so one slow reply doesn't make the dashboard think temperatures are unavailable.
+    TIMEOUT = 3.0
+    GRACE = 20.0
+
     def __init__(self):
-        self._next_try = 0.0
         self.ok = False
+        self._data = None
+        self._at = 0.0
+        threading.Thread(target=self._poll, daemon=True, name="lhm-poll").start()
 
     def _fetch(self):
-        with urllib.request.urlopen(LHM_URL, timeout=0.6) as r:
+        with urllib.request.urlopen(LHM_URL, timeout=self.TIMEOUT) as r:
             return json.loads(r.read().decode("utf-8", "replace"))
 
-    def read(self, gpu=None):
-        data = None
-        now = time.monotonic()
-        if self.ok or now >= self._next_try:
+    def _poll(self):
+        while True:
             try:
-                data = self._fetch()
-                self.ok = True
+                self._data, self._at = self._fetch(), time.monotonic()
+                time.sleep(1)
             except Exception:
-                self.ok = False
-                self._next_try = now + 5  # don't stall the sampler while LHM is absent
+                time.sleep(1 if self.ok else 5)  # back off while LHM is absent
+
+    def read(self, gpu=None):
+        fresh = self._data is not None and time.monotonic() - self._at < self.GRACE
+        self.ok = fresh
+        data = self._data if fresh else None
         if data is None:
             res = {"source": "none", "sensors": [], "cpu": None, "gpu": None, "disk": None}
             if gpu and gpu.get("temp") is not None:

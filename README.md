@@ -188,6 +188,8 @@ perfmon/
 
 ## Changelog
 
+**1.2.3** — Fix: the temperature setup card no longer appears now and then while LibreHardwareMonitor is running. Under heavy CPU or memory load LibreHardwareMonitor can reply slowly; PerfMon now polls it in the background with a longer timeout and keeps the last reading for 20 seconds before treating temperatures as unavailable.
+
 **1.2.2** — In-app updates: PerfMon checks for new releases, and **Download & install** (System page, or the sidebar button) downloads the installer, verifies its SHA-256 and upgrades in place. Footer on every page: "Developed By Thilina Weerasinghe". Pages can be opened by URL hash (`#thermals`, …) at any time.
 
 **1.2.1** — Fix: 1.2.0 didn't create the sign-in task for the temperature sensors (a script error that setup didn't report). Setup now warns if this step fails, and stops any separately running LibreHardwareMonitor so the bundled copy can serve sensor data on port 8085.
