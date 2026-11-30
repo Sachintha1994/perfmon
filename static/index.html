@@ -469,6 +469,7 @@ body.mini #miniView { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; p
       <div class="card c4 hw-on" hidden>
         <div class="card-h"><h3>CPU speed &amp; throttling</h3><span class="chip" id="thrChip">–</span></div>
         <div class="stats" id="thrStats"></div>
+        <div class="chart" id="cClock"></div>
         <p class="note" id="thrNote"></p>
       </div>
       <div class="card c8 hw-on" hidden>
@@ -1015,6 +1016,10 @@ function renderHardware(s) {
   const ghz = v => v ? `${(v / 1000).toFixed(2)} GHz` : "–";
   $("thrStats").innerHTML = [["Average core clock", ghz(th.clock)], ["Best under load", ghz(th.ref)], ["Speed", th.pct ? `${th.pct}%` : "–"]]
     .map(([k, v]) => `<div class="stat"><div class="label">${k}</div><div class="v">${v}</div></div>`).join("");
+  // clock vs. the best seen under load: throttling shows as the blue line falling well below the green one
+  if (!charts.clock) charts.clock = new LineChart($("cClock"), { series: [{ name: "Core clock (GHz)", color: "--s1" },
+    { name: "Best under load (GHz)", color: "--s3" }], fmt: v => `${v.toFixed(1)} GHz` });
+  if (th.clock) charts.clock.push(s.t, [th.clock / 1000, th.ref ? th.ref / 1000 : null]);
   $("thrNote").textContent = th.active
     ? `The CPU is running well below its normal speed under load, most likely because of ${th.reason}.` +
       (th.reason === "heat" ? " Check the vents aren't blocked and use the laptop on a hard surface." : th.reason === "battery power saving" ? " Plug in the charger for full speed." : "")
