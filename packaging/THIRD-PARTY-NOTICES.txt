@@ -15,6 +15,14 @@ Binary:   https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases/
 Installed to: <PerfMon folder>\LibreHardwareMonitor\
 
 
+Geist and Geist Mono 1.10.0
+---------------------------
+The typefaces of PerfMon's interface (bundled inside the app as .woff2 files).
+Copyright (c) 2023 Vercel, in collaboration with basement.studio.
+License:  SIL Open Font License 1.1 (licenses\Geist-OFL-1.1.txt)
+Source:   https://github.com/vercel/geist-font
+
+
 PawnIO 2.2.0
 ------------
 Signed kernel driver that LibreHardwareMonitor uses to read CPU sensors.

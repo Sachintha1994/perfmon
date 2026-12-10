@@ -893,7 +893,7 @@ class Handler(BaseHTTPRequestHandler):
             if not features.token_ok(token, settings.get("remote", "token")):
                 return self.send_error(403, "Open the link shown in PerfMon's Settings on the other PC.")
             if path not in ("/", "/index.html", "/stream", "/api/info", "/api/history", "/api/peer",
-                            "/api/summary", "/api/settings") and not path.startswith("/api/icon/"):
+                            "/api/summary", "/api/heatmap", "/api/settings") and not path.startswith(("/api/icon/", "/fonts/")):
                 return self.send_error(403)
         if path in ("/", "/index.html"):
             body = (STATIC / "index.html").read_bytes()
@@ -902,6 +902,17 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             if self.remote and q.get("token"):
                 self.send_header("Set-Cookie", f"pmtoken={q['token'][0]}; HttpOnly; SameSite=Strict; Path=/")
+            self.end_headers()
+            self.wfile.write(body)
+        elif path.startswith("/fonts/") and re.fullmatch(r"/fonts/[A-Za-z0-9-]+\.woff2", path):
+            f = STATIC / "fonts" / path[len("/fonts/"):]
+            if not f.is_file():
+                return self.send_error(404)
+            body = f.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "font/woff2")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "max-age=31536000, immutable")
             self.end_headers()
             self.wfile.write(body)
         elif path.startswith("/api/icon/") and path.endswith(".png"):
@@ -931,6 +942,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/history/range":
             hours = float((q.get("hours") or ["24"])[0])
             self._json(store.range(max(0.25, min(hours, 24 * 30))))
+        elif path == "/api/heatmap":
+            days = int(float((q.get("days") or ["7"])[0]))
+            self._json(store.heatmap(max(1, min(days, 30))))
         elif path == "/api/summary":
             hours = float((q.get("hours") or ["24"])[0])
             self._json({**store.summary(max(1, min(hours, 24 * 30))), "health": current_health()})
@@ -967,6 +981,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(list(sampler.history))
         elif self.path == "/api/benchmark":
             self._json(Bench.state)
+        elif self.path == "/api/speedtest":
+            self._json(features.SpeedTest.state)
+        elif path == "/api/speedtest/history":
+            days = int(float((q.get("days") or ["30"])[0]))
+            self._json(store.speedtests(max(1, min(days, 365))))
         elif self.path.startswith("/api/update/check"):
             self._json(Updater.check(force="force=1" in self.path))
         elif self.path == "/api/update/status":
@@ -1091,6 +1110,9 @@ class Handler(BaseHTTPRequestHandler):
             if not how:
                 return self._json({"started": False, "reason": "not_installed"}, 404)
             return self._json({"started": True, "via": how})
+        if self.path == "/api/speedtest":
+            started = features.SpeedTest.start()
+            return self._json({"started": started}, 202 if started else 409)
         if self.path == "/api/benchmark":
             if features.Stress.state["running"]:
                 return self._json({"started": False}, 409)
@@ -1127,6 +1149,22 @@ def make_server():
 
 
 remote_server = None
+
+
+def speedtest_scheduler():
+    """Runs a speed test every N hours when Settings → speedtest_auto is on. Waits a few minutes
+    after launch, and skips while a benchmark or stress test is running (it would skew both)."""
+    time.sleep(180)
+    while True:
+        try:
+            hours = settings.get("speedtest_auto")
+            last = (features.SpeedTest.state.get("result") or {}).get("t", 0)
+            busy = features.Stress.state["running"] or Bench.state.get("running")
+            if hours and not busy and not features.SpeedTest.running() and time.time() - last >= hours * 3600:
+                features.SpeedTest.start(auto=True)
+        except Exception:
+            pass
+        time.sleep(60)
 
 
 def apply_settings():
@@ -1272,6 +1310,11 @@ def main():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     settings = features.Settings(DATA_DIR / "settings.json")
     store = features.History(DATA_DIR / "history.db", settings)
+    features.SpeedTest.load(DATA_DIR / "speedtest.json")
+    features.SpeedTest.on_result = store.add_speedtest
+    if features.SpeedTest.state["result"]:  # results saved before history existed
+        store.add_speedtest(features.SpeedTest.state["result"])
+    threading.Thread(target=speedtest_scheduler, daemon=True, name="speedtest-auto").start()
     alerts = features.Alerts(settings, store, notify)
     netq = features.NetQuality(settings)
     netq.start()

@@ -71,6 +71,7 @@ DEFAULTS = {
     },
     "ping_host": "1.1.1.1",       # internet latency target ("" = gateway only)
     "history_days": 7,
+    "speedtest_auto": 0,          # hours between automatic speed tests: 0 (off), 6 or 24
     "remote": {"enabled": False, "port": 8766, "token": ""},
     "peers": [],                  # [{"name", "url"}] other PCs running PerfMon remote view
 }
@@ -117,6 +118,8 @@ class Settings:
             clean["ping_host"] = patch["ping_host"]
         if patch.get("history_days") in (1, 7, 30):
             clean["history_days"] = patch["history_days"]
+        if patch.get("speedtest_auto") in (0, 6, 24):
+            clean["speedtest_auto"] = patch["speedtest_auto"]
         a = patch.get("alerts")
         if isinstance(a, dict):
             ca = {}
@@ -188,6 +191,9 @@ class History:
             self.db.execute("CREATE TABLE IF NOT EXISTS apps (t INTEGER, name TEXT, cpu REAL, mem REAL)")
             self.db.execute("CREATE INDEX IF NOT EXISTS apps_t ON apps (t)")
             self.db.execute("CREATE TABLE IF NOT EXISTS events (t INTEGER, kind TEXT, text TEXT)")
+            # speed tests are few and small: kept for a year, independent of history_days
+            self.db.execute("CREATE TABLE IF NOT EXISTS speedtests (t INTEGER PRIMARY KEY, ping REAL, jitter REAL, "
+                            "down REAL, up REAL, auto INTEGER)")
             self.db.commit()
         self.buf, self.apps, self.last_flush, self.last_apps, self.last_prune = [], {}, time.time(), time.time(), 0
 
@@ -243,6 +249,31 @@ class History:
         with self.lock:
             return self.db.execute(f"SELECT t, {', '.join(COLS)} FROM samples WHERE t >= ? ORDER BY t",
                                    (time.time() - hours * 3600,)).fetchall()
+
+    def add_speedtest(self, r):
+        with self.lock:
+            self.db.execute("INSERT OR REPLACE INTO speedtests VALUES (?, ?, ?, ?, ?, ?)",
+                            (r["t"], r["ping"], r["jitter"], r["down"], r["up"], 1 if r.get("auto") else 0))
+            self.db.execute("DELETE FROM speedtests WHERE t < ?", (time.time() - 365 * 86400,))
+            self.db.commit()
+
+    def speedtests(self, days):
+        with self.lock:
+            rows = self.db.execute("SELECT t, ping, jitter, down, up, auto FROM speedtests WHERE t >= ? ORDER BY t",
+                                   (time.time() - days * 86400,)).fetchall()
+        return [{"t": r[0], "ping": r[1], "jitter": r[2], "down": r[3], "up": r[4], "auto": bool(r[5])} for r in rows]
+
+    def heatmap(self, days):
+        """Average CPU and memory per local day and hour, for the activity heatmap."""
+        since = time.time() - days * 86400
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT strftime('%Y-%m-%d', t, 'unixepoch', 'localtime') AS d, "
+                "CAST(strftime('%H', t, 'unixepoch', 'localtime') AS INTEGER) AS h, "
+                "AVG(cpu), AVG(mem), COUNT(*) FROM samples WHERE t >= ? GROUP BY d, h ORDER BY d, h",
+                (since,)).fetchall()
+        return {"days": days, "cells": [{"d": r[0], "h": r[1], "cpu": r[2], "mem": r[3], "mins": round(r[4] * 10 / 60)}
+                                        for r in rows]}
 
     def summary(self, hours):
         since = time.time() - hours * 3600
@@ -1204,3 +1235,142 @@ def fetch_peer(api_url):
             return {"ok": True, **json.loads(r.read().decode("utf-8"))}
     except Exception as e:
         return {"ok": False, "error": e.__class__.__name__}
+
+
+# --------------------------------------------------------------------------- #
+# Internet speed test (Cloudflare's public speed-test endpoints)
+# --------------------------------------------------------------------------- #
+class SpeedTest:
+    """Measures ping, download and upload against speed.cloudflare.com in a background thread.
+    About 25 MB down and 10 MB up per run; each phase also stops after a time limit."""
+    HOST = "speed.cloudflare.com"
+    STREAMS, DOWN_BYTES, UP_BYTES, LIMIT = 4, 6_000_000, 2_500_000, 12.0
+    lock = threading.Lock()
+    state = {"phase": "idle", "live": 0.0, "progress": 0.0, "error": None, "result": None}
+    path = None  # where the last result is kept between launches; set by the server
+    on_result = None  # callback(result) — the server stores every result in the history database
+
+    @classmethod
+    def load(cls, path):
+        cls.path = Path(path)
+        try:
+            cls.state["result"] = json.loads(cls.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+
+    @classmethod
+    def running(cls):
+        return cls.state["phase"] in ("ping", "download", "upload")
+
+    @classmethod
+    def start(cls, auto=False):
+        with cls.lock:
+            if cls.running():
+                return False
+            cls.state.update(phase="ping", live=0.0, progress=0.0, error=None, auto=auto)
+        threading.Thread(target=cls._run, daemon=True).start()
+        return True
+
+    @classmethod
+    def _conn(cls):
+        import http.client
+        return http.client.HTTPSConnection(cls.HOST, timeout=10)
+
+    @classmethod
+    def _headers(cls):
+        return {"User-Agent": "PerfMon"}
+
+    @classmethod
+    def _ping(cls):
+        c, rtts = cls._conn(), []
+        try:
+            for i in range(9):
+                t = time.perf_counter()
+                c.request("GET", "/__down?bytes=0", headers=cls._headers())
+                c.getresponse().read()
+                if i:  # the first one includes the TLS handshake
+                    rtts.append((time.perf_counter() - t) * 1000)
+                cls.state["progress"] = i / 8
+        finally:
+            c.close()
+        jitter = sum(abs(a - b) for a, b in zip(rtts, rtts[1:])) / max(1, len(rtts) - 1)
+        return min(rtts), jitter
+
+    @classmethod
+    def _transfer(cls, upload):
+        """Run STREAMS parallel transfers; returns Mbps. Updates live speed while running."""
+        total = cls.STREAMS * (cls.UP_BYTES if upload else cls.DOWN_BYTES)
+        moved, errors, lk = [0], [], threading.Lock()
+        t0 = time.perf_counter()
+        deadline = t0 + cls.LIMIT
+
+        def add(n):
+            with lk:
+                moved[0] += n
+                dt = time.perf_counter() - t0
+                cls.state["live"] = moved[0] * 8 / dt / 1e6 if dt > 0.2 else 0.0
+                cls.state["progress"] = min(1.0, max(moved[0] / total, (time.perf_counter() - t0) / cls.LIMIT))
+
+        def worker():
+            c = cls._conn()
+            try:
+                if upload:
+                    chunk = os.urandom(64 * 1024)
+                    c.putrequest("POST", "/__up")
+                    for k, v in {**cls._headers(), "Content-Type": "application/octet-stream",
+                                 "Content-Length": str(cls.UP_BYTES)}.items():
+                        c.putheader(k, v)
+                    c.endheaders()
+                    sent = 0
+                    while sent < cls.UP_BYTES:
+                        n = min(len(chunk), cls.UP_BYTES - sent)
+                        c.send(chunk[:n])
+                        sent += n
+                        add(n)
+                        if time.perf_counter() > deadline:
+                            return  # out of time: what was sent still counts
+                    c.getresponse().read()
+                else:
+                    c.request("GET", f"/__down?bytes={cls.DOWN_BYTES}", headers=cls._headers())
+                    r = c.getresponse()
+                    while data := r.read(64 * 1024):
+                        add(len(data))
+                        if time.perf_counter() > deadline:
+                            return
+            except OSError as e:
+                errors.append(e)
+            finally:
+                c.close()
+
+        ts = [threading.Thread(target=worker, daemon=True) for _ in range(cls.STREAMS)]
+        [t.start() for t in ts]
+        [t.join(cls.LIMIT + 10) for t in ts]
+        dt = time.perf_counter() - t0
+        if not moved[0]:
+            raise OSError(errors[0] if errors else "no data transferred")
+        return moved[0] * 8 / dt / 1e6
+
+    @classmethod
+    def _run(cls):
+        st = cls.state
+        try:
+            ping, jitter = cls._ping()
+            st.update(phase="download", live=0.0, progress=0.0)
+            down = cls._transfer(upload=False)
+            st.update(phase="upload", live=0.0, progress=0.0)
+            up = cls._transfer(upload=True)
+            res = {"t": int(time.time()), "ping": round(ping, 1), "jitter": round(jitter, 1),
+                   "down": round(down, 1), "up": round(up, 1), "server": cls.HOST, "auto": st.get("auto", False)}
+            st.update(phase="done", live=0.0, progress=1.0, result=res)
+            if cls.path:
+                try:
+                    cls.path.write_text(json.dumps(res), encoding="utf-8")
+                except OSError:
+                    pass
+            if cls.on_result:
+                try:
+                    cls.on_result(res)
+                except Exception:
+                    pass
+        except Exception as e:  # network down, DNS, TLS, timeouts…
+            st.update(phase="error", live=0.0, error=f"Speed test failed: {e}")
