@@ -5,150 +5,220 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PerfMon — Performance Monitor</title>
 <style>
+/* Geist + Geist Mono (SIL OFL 1.1), bundled — no web font requests leave the PC */
+@font-face { font-family: "Geist"; src: url("/fonts/Geist-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Geist Mono"; src: url("/fonts/GeistMono-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 :root {
-  --bg: #070a13; --bg-glow-1: rgba(64,110,255,.16); --bg-glow-2: rgba(150,90,255,.10);
-  --panel: rgba(255,255,255,.035); --panel-solid: #10141f; --panel-hi: rgba(255,255,255,.06);
-  --line: rgba(255,255,255,.08); --line-2: rgba(255,255,255,.14);
-  --ink: #eef1f8; --ink-2: #8f98ad; --ink-3: #5e667a;
-  --grid: rgba(255,255,255,.06); --axis: rgba(255,255,255,.16);
-  --s1: #4d8dff; --s2: #ff8a3d; --s3: #2fd4a7;
-  --acc-a: #4d8dff; --acc-b: #9b6bff;
-  --good: #2fd47a; --warn: #fbb315; --serious: #ff8a4c; --crit: #ff5263;
-  --seq-lo: #16264a; --seq-hi: #6aa6ff;
-  --shadow: 0 1px 0 rgba(255,255,255,.04) inset, 0 12px 40px rgba(0,0,0,.35);
-  --track: rgba(255,255,255,.07);
+  /* graphite + one orange accent */
+  --bg: #070707; --frame: #0d0d0d; --bg-glow-1: rgba(255,107,44,.07); --bg-glow-2: rgba(255,255,255,.025);
+  --panel: #131313; --panel-solid: #161616; --panel-hi: #1d1d1d;
+  --line: rgba(255,255,255,.07); --line-2: rgba(255,255,255,.13);
+  --ink: #f3f3f2; --ink-2: #8b8b88; --ink-3: #5c5c59;
+  --grid: rgba(255,255,255,.05); --axis: rgba(255,255,255,.14);
+  --s1: #ff6b2c; --s2: #d6d6d3; --s3: #ffb38a;
+  --acc-a: #ff6b2c; --acc-b: #ff8547; --acc-glow: rgba(255,107,44,.38); --acc-soft: rgba(255,107,44,.12);
+  --acc-hi: #ffb547; --acc-lo: #ff3d2e;   /* gradient ends: amber → orange → red-orange */
+  --acc-grad: linear-gradient(135deg, var(--acc-hi) 0%, var(--acc-a) 48%, var(--acc-lo) 100%);
+  --acc-grad-v: linear-gradient(180deg, var(--acc-hi) 0%, var(--acc-a) 55%, var(--acc-lo) 100%);
+  --bar: #2b2b2b; --bar-hi: #3a3a3a;
+  --good: #3ccf7e; --warn: #ffb23e; --serious: #ff7a33; --crit: #ff4d4d;
+  --seq-lo: #2a1a12; --seq-hi: #ff6b2c;
+  --shadow: 0 1px 0 rgba(255,255,255,.03) inset;
+  --track: rgba(255,255,255,.08);
+  --mono: "Geist Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --sans: "Geist", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
 }
 :root[data-theme="light"] {
-  --bg: #f3f5fa; --bg-glow-1: rgba(77,141,255,.12); --bg-glow-2: rgba(155,107,255,.08);
-  --panel: rgba(255,255,255,.85); --panel-solid: #ffffff; --panel-hi: #f2f4f9;
-  --line: rgba(15,23,42,.08); --line-2: rgba(15,23,42,.14);
-  --ink: #111827; --ink-2: #5b6479; --ink-3: #9aa2b4;
-  --grid: rgba(15,23,42,.06); --axis: rgba(15,23,42,.18);
-  --s1: #2a6ff0; --s2: #f06a1f; --s3: #0fa985;
-  --acc-a: #2a6ff0; --acc-b: #7c4dff;
-  --seq-lo: #dbe7fd; --seq-hi: #1b4fb8;
-  --shadow: 0 1px 2px rgba(15,23,42,.04), 0 8px 28px rgba(15,23,42,.06);
-  --track: rgba(15,23,42,.07);
+  --bg: #ecebe8; --frame: #f6f5f3; --bg-glow-1: rgba(255,107,44,.08); --bg-glow-2: rgba(0,0,0,.02);
+  --panel: #ffffff; --panel-solid: #ffffff; --panel-hi: #f1f0ed;
+  --line: rgba(20,20,20,.08); --line-2: rgba(20,20,20,.15);
+  --ink: #161616; --ink-2: #6b6b67; --ink-3: #a3a29d;
+  --grid: rgba(20,20,20,.06); --axis: rgba(20,20,20,.18);
+  --s1: #f25a17; --s2: #4a4a47; --s3: #e0925f;
+  --acc-a: #f25a17; --acc-b: #ff7a3a; --acc-glow: rgba(242,90,23,.30); --acc-soft: rgba(242,90,23,.10);
+  --acc-hi: #ff9f2e; --acc-lo: #e8361f;
+  --bar: #e3e2de; --bar-hi: #d2d1cc;
+  --seq-lo: #fbe3d6; --seq-hi: #f25a17;
+  --shadow: 0 1px 2px rgba(20,20,20,.04);
+  --track: rgba(20,20,20,.08);
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { height: 100%; }
 body {
   margin: 0; color: var(--ink); background: var(--bg);
-  font: 14px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  background-image:
-    radial-gradient(900px 600px at 12% -10%, var(--bg-glow-1), transparent 60%),
-    radial-gradient(800px 600px at 100% 0%, var(--bg-glow-2), transparent 55%);
-  background-attachment: fixed;
-  display: grid; grid-template-columns: 232px 1fr; overflow: hidden;
+  font: 13.5px/1.45 var(--sans); letter-spacing: -.1px;
+  font-feature-settings: "ss01", "tnum" 0; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+  display: grid; grid-template-columns: 236px 1fr; overflow: hidden;
 }
+/* slowly drifting background glows */
+body::before { content: ""; position: fixed; inset: -20%; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(900px 600px at 70% 0%, var(--bg-glow-1), transparent 60%),
+    radial-gradient(800px 600px at 10% 100%, var(--bg-glow-2), transparent 55%);
+  animation: drift 26s ease-in-out infinite alternate; }
+@keyframes drift { 0% { transform: translate3d(-4%, -3%, 0) scale(1); } 50% { transform: translate3d(3%, 2%, 0) scale(1.08); }
+  100% { transform: translate3d(-1%, 4%, 0) scale(1.03); } }
 ::-webkit-scrollbar { width: 10px; } ::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 10px; border: 3px solid transparent; background-clip: padding-box; }
 
 /* ---------- sidebar ---------- */
-aside { height: 100vh; display: flex; flex-direction: column; padding: 22px 14px; overflow-y: auto; border-right: 1px solid var(--line);
-  background: linear-gradient(180deg, rgba(255,255,255,.02), transparent); }
-.brand { display: flex; align-items: center; gap: 11px; padding: 0 8px 22px; }
-.logo { width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center;
-  background: linear-gradient(135deg, var(--acc-a), var(--acc-b)); box-shadow: 0 6px 20px rgba(77,141,255,.4); }
-.brand b { font-size: 16px; letter-spacing: .2px; display: block; }
-.brand small { color: var(--ink-2); font-size: 11.5px; }
-nav { display: flex; flex-direction: column; gap: 3px; }
-nav a { display: flex; align-items: center; gap: 11px; padding: 7px 12px; border-radius: 10px; color: var(--ink-2);
-  text-decoration: none; font-weight: 500; cursor: pointer; transition: background .15s, color .15s; position: relative; }
-nav a:hover { background: var(--panel-hi); color: var(--ink); }
-nav a.on { background: var(--panel-hi); color: var(--ink); }
-nav a.on::before { content: ""; position: absolute; left: -14px; top: 9px; bottom: 9px; width: 3px; border-radius: 0 3px 3px 0;
-  background: linear-gradient(var(--acc-a), var(--acc-b)); }
-nav svg { width: 18px; height: 18px; flex: none; }
+aside { height: 100vh; display: flex; flex-direction: column; padding: 22px 14px 16px; overflow-y: auto; }
+.brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 20px; }
+.logo { width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center;
+  background: var(--acc-grad); box-shadow: 0 4px 14px var(--acc-glow); }
+.logo svg { width: 15px; height: 15px; }
+.brand b { font-size: 15px; font-weight: 600; display: block; }
+.brand small { color: var(--ink-3); font-size: 10px; font-family: var(--mono); text-transform: uppercase; letter-spacing: .8px; }
+nav { display: flex; flex-direction: column; gap: 2px; position: relative; }
+/* sliding indicators: one follows the mouse, one marks the open tab (positioned by moveNavInd) */
+.nav-ind { position: absolute; left: 0; right: 0; top: 0; height: 0; border-radius: 9px; pointer-events: none; z-index: 0;
+  transition: transform .42s cubic-bezier(.3,1.35,.5,1), height .3s cubic-bezier(.2,.8,.2,1), opacity .2s; }
+.nav-ind.hover { background: color-mix(in srgb, var(--panel-hi) 60%, transparent); opacity: 0;
+  transition: transform .28s cubic-bezier(.2,.8,.2,1), height .28s, opacity .2s; }
+.nav-ind.hover.show { opacity: 1; }
+.nav-ind.active { background: linear-gradient(90deg, var(--acc-soft), var(--panel-hi) 65%); border: 1px solid var(--line); }
+.nav-ind.active::before { content: ""; position: absolute; left: -14px; top: 50%; width: 3px; height: 16px; margin-top: -8px;
+  border-radius: 0 3px 3px 0; background: var(--acc-grad-v); box-shadow: 0 0 10px var(--acc-glow); }
+nav a, .nav-sec { z-index: 1; }
+.nav-sec { font-family: var(--mono); font-size: 10px; letter-spacing: 1.2px; text-transform: uppercase; color: var(--ink-3);
+  padding: 14px 12px 6px; }
+.nav-sec:first-child, .nav-ind + .nav-ind + .nav-sec { padding-top: 0; }
+nav a { display: flex; align-items: center; gap: 11px; padding: 7px 12px; border-radius: 9px; color: var(--ink-2);
+  text-decoration: none; font-weight: 450; cursor: pointer; transition: background .15s, color .15s; position: relative;
+  border: 1px solid transparent; }
+nav a:hover { color: var(--ink); }
+nav a.on { color: var(--ink); }
+nav a svg { transition: transform .25s cubic-bezier(.3,1.4,.5,1), color .2s; }
+nav a:hover svg { transform: translateX(2px) scale(1.08); }
+nav a.on svg { color: var(--acc-a); opacity: 1; }
+nav:not(.js-ind) a.on { background: var(--panel-hi); border-color: var(--line); }
+nav svg { width: 16px; height: 16px; flex: none; opacity: .85; }
+nav .cnt { margin-left: auto; font-family: var(--mono); font-size: 10.5px; color: var(--ink-3); }
 .side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
-.pill { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 10px; background: var(--panel);
-  border: 1px solid var(--line); font-size: 12.5px; color: var(--ink-2); }
-.pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--good); box-shadow: 0 0 0 0 rgba(47,212,122,.6); animation: pulse 2s infinite; }
+.pill { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--panel);
+  border: 1px solid var(--line); font-size: 11px; color: var(--ink-2); font-family: var(--mono); text-transform: uppercase; letter-spacing: .6px; }
+.pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--acc-a); animation: pulse 2s infinite; }
 .pulse.off { background: var(--crit); animation: none; }
 .pulse.paused { background: var(--warn); animation: none; }
-@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(47,212,122,.55);} 70% { box-shadow: 0 0 0 8px rgba(47,212,122,0);} 100% { box-shadow: 0 0 0 0 rgba(47,212,122,0);} }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 var(--acc-glow);} 70% { box-shadow: 0 0 0 7px transparent;} 100% { box-shadow: 0 0 0 0 transparent;} }
 .btn-row { display: flex; gap: 8px; }
-button { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+button { font: inherit; color: var(--ink); background: var(--panel-hi); border: 1px solid var(--line); border-radius: 10px;
   padding: 8px 12px; cursor: pointer; transition: background .15s, transform .1s, border-color .15s; }
 button:hover { background: var(--panel-hi); border-color: var(--line-2); }
 button:active { transform: translateY(1px); }
 .btn-row button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 12.5px; }
-button.cta { background: linear-gradient(135deg, var(--acc-a), var(--acc-b)); color: #fff; border: 0; font-weight: 600;
-  padding: 11px 20px; box-shadow: 0 8px 24px rgba(77,141,255,.35); }
+button.cta { background: var(--acc-grad); background-size: 150% 150%; background-position: 0% 0%; color: #fff; border: 0; font-weight: 550; border-radius: 99px;
+  padding: 10px 20px; box-shadow: 0 0 0 1px rgba(255,255,255,.08) inset, 0 8px 26px var(--acc-glow); }
+button.cta { transition: background-position .5s ease, box-shadow .25s, transform .1s; }
+button.cta:hover { background: var(--acc-grad); background-size: 150% 150%; background-position: 100% 100%; box-shadow: 0 0 0 1px rgba(255,255,255,.12) inset, 0 10px 32px var(--acc-glow); }
 button.cta:disabled { opacity: .55; cursor: default; box-shadow: none; }
 
 /* ---------- main ---------- */
-main { height: 100vh; overflow-y: auto; padding: 26px 30px 40px; }
-.page { display: none; animation: fade .25s ease; max-width: 1500px; margin: 0 auto; }
+main { height: calc(100vh - 24px); margin: 12px 12px 12px 0; overflow-y: auto; padding: 22px 26px 30px;
+  background: var(--frame); border: 1px solid var(--line); border-radius: 22px; }
+.page { display: none; animation: fade .3s ease; max-width: 1500px; margin: 0 auto; }
 .page.on { display: block; }
-@keyframes fade { from { opacity: 0; transform: translateY(4px);} to { opacity: 1; transform: none; } }
-.page-head { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 20px; gap: 16px; flex-wrap: wrap; }
-.page-head h1 { margin: 0; font-size: 24px; font-weight: 650; letter-spacing: -.2px; }
-.page-head p { margin: 3px 0 0; color: var(--ink-2); }
-.grid { display: grid; gap: 16px; grid-template-columns: repeat(12, 1fr); }
-.card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 18px; box-shadow: var(--shadow);
-  backdrop-filter: blur(12px); min-width: 0; }
-.card-h { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
-.card-h h3 { margin: 0; font-size: 14px; font-weight: 600; }
-.card-h .muted { font-size: 12px; }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+/* cards rise in one after another whenever a page is shown (--i is set by go()) */
+.page.on .card { animation: rise .6s cubic-bezier(.2,.8,.2,1) both; animation-delay: calc(min(var(--i, 0), 14) * 45ms); }
+.page.on .page-head { animation: rise .5s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes rise { from { opacity: 0; transform: translateY(14px) scale(.985); filter: blur(3px); }
+  to { opacity: 1; transform: none; filter: none; } }
+.page-head { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 18px; gap: 16px; flex-wrap: wrap; }
+.crumb { font-family: var(--mono); font-size: 10px; letter-spacing: 1.2px; text-transform: uppercase; color: var(--ink-3); margin-bottom: 8px; }
+.crumb b { color: var(--ink-2); font-weight: 500; }
+.page-head h1 { margin: 0; font-size: 26px; font-weight: 500; letter-spacing: -.8px; }
+.page-head p { margin: 4px 0 0; color: var(--ink-2); font-size: 12.5px; }
+.grid { display: grid; gap: 12px; grid-template-columns: repeat(12, 1fr); }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 16px 18px; box-shadow: var(--shadow);
+  isolation: isolate; min-width: 0; position: relative;
+  transition: border-color .25s, box-shadow .25s, transform .25s cubic-bezier(.2,.8,.2,1); }
+/* spotlight that follows the cursor (--mx/--my set on mousemove) */
+.card::after { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none; opacity: 0;
+  background: radial-gradient(420px circle at var(--mx, 50%) var(--my, 50%), var(--acc-soft), transparent 45%);
+  transition: opacity .3s; }
+.card:hover { border-color: var(--line-2); }
+.card:hover::after { opacity: 1; }
+.gauge-card:hover { transform: translateY(-3px); box-shadow: var(--shadow), 0 14px 34px rgba(0,0,0,.35); }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .gauge-card:hover { transform: none; }
+}
+.card-h { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+.card-h h3 { margin: 0; font-family: var(--mono); font-size: 10.5px; font-weight: 500; text-transform: uppercase;
+  letter-spacing: 1.1px; color: var(--ink-2); }
+.card-h .muted { font-family: var(--mono); font-size: 10px; text-transform: uppercase; letter-spacing: .9px; color: var(--ink-3); }
+.card-h a.muted:hover { color: var(--acc-a); }
 .muted { color: var(--ink-2); }
 .c3 { grid-column: span 3; } .c4 { grid-column: span 4; } .c5 { grid-column: span 5; } .c6 { grid-column: span 6; }
 .c7 { grid-column: span 7; } .c8 { grid-column: span 8; } .c12 { grid-column: 1 / -1; }
 @media (max-width: 1250px) { .c3 { grid-column: span 6; } .c4, .c5, .c7, .c8 { grid-column: 1 / -1; } }
-@media (max-width: 760px) { body { grid-template-columns: 1fr; } aside { display: none; } .c3, .c6 { grid-column: 1 / -1; } }
+@media (max-width: 760px) { body { grid-template-columns: 1fr; } aside { display: none; } main { margin: 0; border-radius: 0; height: 100vh; } .c3, .c6 { grid-column: 1 / -1; } }
 
 /* gauges */
 .gauge-card { display: flex; align-items: center; gap: 18px; }
 .ring { position: relative; width: 112px; height: 112px; flex: none; }
 .ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
 .ring .trk { stroke: var(--track); }
-.ring .val { transition: stroke-dashoffset .8s cubic-bezier(.2,.8,.2,1); stroke-linecap: round; filter: drop-shadow(0 0 6px rgba(77,141,255,.35)); }
+.ring .val { transition: stroke-dashoffset .8s cubic-bezier(.2,.8,.2,1); stroke-linecap: round; filter: drop-shadow(0 0 6px var(--acc-glow)); }
 .ring .center { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; }
-.ring .center b { font-size: 24px; font-weight: 650; letter-spacing: -.5px; line-height: 1; }
-.ring .center b small { font-size: 13px; font-weight: 500; color: var(--ink-2); }
-.g-info .label { font-size: 12.5px; color: var(--ink-2); text-transform: uppercase; letter-spacing: .7px; font-weight: 600; }
-.g-info .big { font-size: 15px; font-weight: 600; margin: 4px 0 2px; }
-.g-info .sub { font-size: 12.5px; color: var(--ink-2); }
-.badge { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600; padding: 3px 9px;
-  border-radius: 99px; margin-top: 8px; background: var(--panel-hi); color: var(--ink); }
-.badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--c, var(--good)); }
+.ring .center b { font-size: 26px; font-weight: 400; letter-spacing: -1px; line-height: 1; font-variant-numeric: tabular-nums; }
+.ring .center b small { font-size: 13px; font-weight: 400; color: var(--ink-3); }
+.g-info .label { font-family: var(--mono); font-size: 10px; color: var(--ink-2); text-transform: uppercase; letter-spacing: 1.1px; font-weight: 500; }
+.g-info .big { font-size: 15px; font-weight: 500; margin: 6px 0 2px; }
+.g-info .sub { font-size: 12px; color: var(--ink-3); }
+.badge { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 9.5px; font-weight: 500;
+  text-transform: uppercase; letter-spacing: .9px; padding: 3px 8px; border-radius: 6px; margin-top: 8px;
+  background: color-mix(in srgb, var(--c, var(--acc-a)) 13%, transparent); color: var(--c, var(--acc-a)); }
+.badge::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; box-shadow: 0 0 6px currentColor; }
 
 /* stat strip */
 .stat { display: flex; flex-direction: column; gap: 2px; }
-.stat .label { font-size: 12px; color: var(--ink-2); display: flex; align-items: center; gap: 7px; }
-.stat .label i { width: 10px; height: 3px; border-radius: 2px; background: var(--c); }
-.stat .v { font-size: 22px; font-weight: 650; letter-spacing: -.3px; font-variant-numeric: tabular-nums; }
-.stats { display: flex; gap: 28px; margin-bottom: 10px; flex-wrap: wrap; }
+.stat .label { font-family: var(--mono); font-size: 10px; text-transform: uppercase; letter-spacing: 1px; color: var(--ink-3);
+  display: flex; align-items: center; gap: 7px; }
+.stat .label i { width: 8px; height: 8px; border-radius: 2px; background: var(--c); }
+.stat .v { font-size: 26px; font-weight: 400; letter-spacing: -.8px; font-variant-numeric: tabular-nums; }
+.stats > .stat:first-child .v { font-size: 40px; letter-spacing: -1.6px; line-height: 1.1; }
+.grad-text, .kpi .num, .heat-big { background: linear-gradient(180deg, var(--ink) 30%, color-mix(in srgb, var(--acc-hi) 55%, var(--ink)));
+  -webkit-background-clip: text; background-clip: text; color: transparent; }
+.kpi .num small, .heat-big small { -webkit-text-fill-color: var(--ink-3); }
+.stats { display: flex; gap: 30px; margin-bottom: 12px; flex-wrap: wrap; align-items: flex-start; }
 
 /* charts */
 .chart { position: relative; height: 210px; }
 .chart.tall { height: 270px; }
 .chart canvas { width: 100%; height: 100%; display: block; }
-.tip { position: absolute; pointer-events: none; background: var(--panel-solid); border: 1px solid var(--line-2);
-  border-radius: 10px; padding: 8px 10px; font-size: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.3);
+.tip { position: absolute; pointer-events: none; background: var(--panel-hi); border: 1px solid var(--line-2);
+  border-radius: 10px; padding: 8px 11px; font-size: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.35);
   white-space: nowrap; display: none; z-index: 3; }
-.tip .k { color: var(--ink-2); margin-bottom: 3px; }
+.tip .k { color: var(--acc-a); margin-bottom: 3px; font-family: var(--mono); font-size: 10px; text-transform: uppercase; letter-spacing: .8px; }
 .tip i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
 
 /* cores */
 .cores-card { display: flex; flex-direction: column; }
 .cores { display: grid; grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); grid-auto-rows: minmax(58px, 1fr); gap: 8px; flex: 1; }
-.core { border-radius: 10px; padding: 8px 6px 7px; background: var(--panel-hi); border: 1px solid var(--line); position: relative; overflow: hidden; }
+.core { border-radius: 8px; padding: 8px 7px 7px; background: var(--panel-hi); border: 1px solid var(--line); position: relative; overflow: hidden; }
 .core .fill { position: absolute; left: 0; right: 0; bottom: 0; transition: height .6s ease, background .6s;
-  background: linear-gradient(0deg, var(--acc-a), var(--acc-b)); opacity: .55; }
-.core span { position: relative; display: block; font-size: 10.5px; color: var(--ink-2); }
+  background: linear-gradient(0deg, var(--acc-lo), var(--acc-a) 45%, color-mix(in srgb, var(--acc-hi) 40%, transparent)); opacity: .7; }
+.core span { position: relative; display: block; font-family: var(--mono); font-size: 9.5px; letter-spacing: .5px; color: var(--ink-2); }
 .core b { position: relative; font-size: 14px; font-variant-numeric: tabular-nums; }
 
 /* tables */
 .toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
-.seg { display: inline-flex; background: var(--panel-hi); border: 1px solid var(--line); border-radius: 10px; padding: 3px; }
-.seg button { border: 0; background: transparent; padding: 6px 14px; border-radius: 8px; font-size: 12.5px; color: var(--ink-2); }
-.seg button.on { background: var(--panel-solid); color: var(--ink); box-shadow: 0 1px 4px rgba(0,0,0,.2); }
-input[type=search] { font: inherit; color: var(--ink); background: var(--panel-hi); border: 1px solid var(--line); border-radius: 10px;
-  padding: 8px 12px; min-width: 240px; outline: none; }
+.seg { display: inline-flex; background: var(--panel-hi); border: 1px solid var(--line); border-radius: 99px; padding: 3px; position: relative; }
+.seg button { border: 0; background: transparent; padding: 6px 14px; border-radius: 99px; font-size: 12.5px; color: var(--ink-2);
+  position: relative; z-index: 1; transition: color .25s; }
+.seg button:hover { background: transparent; color: var(--ink); }
+.seg button.on { color: #fff; }
+.seg:not(.js-thumb) button.on { background: var(--acc-grad); box-shadow: 0 4px 14px var(--acc-glow); }
+.seg .thumb { position: absolute; top: 3px; bottom: 3px; left: 0; border-radius: 99px; background: var(--acc-grad);
+  box-shadow: 0 4px 14px var(--acc-glow); pointer-events: none;
+  transition: transform .42s cubic-bezier(.3,1.3,.5,1), width .3s cubic-bezier(.2,.8,.2,1); }
+input[type=search] { font: inherit; color: var(--ink); background: var(--panel-hi); border: 1px solid var(--line); border-radius: 99px;
+  padding: 8px 16px; min-width: 260px; outline: none; }
 input[type=search]:focus { border-color: var(--acc-a); }
 table { width: 100%; border-collapse: collapse; }
-th { text-align: left; font-weight: 600; color: var(--ink-2); font-size: 11.5px; text-transform: uppercase; letter-spacing: .6px;
+th { text-align: left; font-weight: 500; color: var(--ink-3); font-family: var(--mono); font-size: 10px; text-transform: uppercase; letter-spacing: 1px;
   padding: 8px 10px; border-bottom: 1px solid var(--line); }
 td { padding: 9px 10px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 tbody tr { transition: background .15s; } tbody tr:hover { background: var(--panel-hi); }
@@ -159,7 +229,7 @@ td.n, th.n { text-align: right; }
 .av.ic { background: none !important; color: transparent; }
 .av.ic img { opacity: 1; }
 .bar-cell { display: flex; align-items: center; gap: 10px; justify-content: flex-end; }
-.bar-cell .b { width: 90px; height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; }
+.bar-cell .b { width: 90px; height: 4px; border-radius: 3px; background: var(--track); overflow: hidden; }
 .bar-cell .b i { display: block; height: 100%; border-radius: 3px; }
 .bar-cell span { min-width: 64px; text-align: right; }
 .mini-list .row { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
@@ -170,22 +240,22 @@ td.n, th.n { text-align: right; }
 .drives { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
 .drive { display: flex; gap: 18px; align-items: center; }
 .drive .ring { width: 96px; height: 96px; }
-.meter { height: 8px; border-radius: 4px; background: var(--track); overflow: hidden; margin-top: 10px; }
+.meter { height: 5px; border-radius: 4px; background: var(--track); overflow: hidden; margin-top: 10px; }
 .meter i { display: block; height: 100%; border-radius: 4px; transition: width .6s; }
 
 /* benchmark */
 .bench-hero { display: flex; align-items: center; gap: 30px; flex-wrap: wrap; }
 .bench-hero .ring { width: 190px; height: 190px; }
-.bench-hero .ring .center b { font-size: 46px; }
+.bench-hero .ring .center b { font-size: 46px; letter-spacing: -2px; }
 .steps { display: flex; flex-direction: column; gap: 10px; flex: 1; min-width: 260px; }
 .step { display: flex; align-items: center; gap: 12px; font-size: 13.5px; color: var(--ink-2); }
 .step .ic { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; border: 2px solid var(--line-2); flex: none; font-size: 11px; }
 .step.active { color: var(--ink); } .step.active .ic { border-color: var(--acc-a); border-top-color: transparent; animation: spin .8s linear infinite; }
-.step.done { color: var(--ink); } .step.done .ic { border-color: var(--good); background: var(--good); color: #062; }
+.step.done { color: var(--ink); } .step.done .ic { border-color: transparent; background: var(--acc-grad); color: #fff; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .bench-metrics { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
-.bm .label { color: var(--ink-2); font-size: 12.5px; }
-.bm .v { font-size: 24px; font-weight: 650; margin: 2px 0 8px; font-variant-numeric: tabular-nums; }
+.bm .label { color: var(--ink-3); font-family: var(--mono); font-size: 10px; text-transform: uppercase; letter-spacing: 1px; }
+.bm .v { font-size: 26px; font-weight: 400; letter-spacing: -.8px; margin: 2px 0 8px; font-variant-numeric: tabular-nums; }
 .bm .v small { font-size: 13px; color: var(--ink-2); font-weight: 500; }
 .bm .note { font-size: 11.5px; color: var(--ink-3); margin-top: 6px; }
 
@@ -194,30 +264,115 @@ td.n, th.n { text-align: right; }
 .trow { display: grid; grid-template-columns: 84px 1fr 48px; align-items: center; gap: 10px; font-size: 12.5px; }
 .trow span { color: var(--ink-2); white-space: nowrap; }
 .trow b { text-align: right; font-variant-numeric: tabular-nums; }
-.trow .b { height: 8px; border-radius: 4px; background: var(--track); overflow: hidden; }
+.trow .b { height: 5px; border-radius: 4px; background: var(--track); overflow: hidden; }
 .trow .b i { display: block; height: 100%; border-radius: 4px; background: var(--c); transition: width .6s, background .6s; }
 .thermal-mini .row { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
 .thermal-mini .row:last-child { border-bottom: 0; }
 .thermal-mini .row b { font-variant-numeric: tabular-nums; }
 .setup { display: flex; gap: 22px; align-items: center; flex-wrap: wrap; }
 .setup .ic { width: 56px; height: 56px; border-radius: 16px; display: grid; place-items: center; flex: none;
-  background: linear-gradient(135deg, #ff8a4c, #ff5263); box-shadow: 0 8px 24px rgba(255,82,99,.3); }
+  background: var(--acc-grad); box-shadow: 0 8px 24px var(--acc-glow); }
 .setup h3 { margin: 0 0 4px; font-size: 15px; }
 .setup p { margin: 0; color: var(--ink-2); max-width: 720px; }
 .setup ol { margin: 8px 0 0; padding-left: 20px; color: var(--ink-2); }
 .setup code { background: var(--panel-hi); padding: 1px 6px; border-radius: 6px; font-size: 12.5px; }
 .setup a.cta { text-decoration: none; display: inline-block; padding: 11px 20px; border-radius: 10px; color: #fff;
-  font-weight: 600; background: linear-gradient(135deg, var(--acc-a), var(--acc-b)); }
-.chip { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 99px; background: var(--panel-hi); }
-.chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
+  font-weight: 550; border-radius: 99px; background: var(--acc-grad); box-shadow: 0 8px 24px var(--acc-glow); }
+.chip { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 9.5px; font-weight: 500; text-transform: uppercase;
+  letter-spacing: .9px; padding: 3px 8px; border-radius: 6px; background: color-mix(in srgb, var(--c, var(--ink-3)) 13%, transparent); color: var(--c, var(--ink-2)); }
+.chip::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+
+/* internet speed: live tiles + speed test */
+.kpi { display: flex; flex-direction: column; min-height: 168px; }
+.kpi .top { display: flex; justify-content: space-between; align-items: flex-start; }
+.kpi .ico { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; border: 1px solid var(--line);
+  background: var(--panel-hi); color: var(--ink-2); }
+.kpi .ico.up { color: var(--ink-2); } .kpi .ico.down { color: var(--acc-a); }
+.kpi .num { font-size: 40px; font-weight: 400; letter-spacing: -1.6px; line-height: 1.05; margin-top: 10px; font-variant-numeric: tabular-nums; }
+.kpi .num small { font-size: 14px; letter-spacing: 0; color: var(--ink-3); margin-left: 6px; }
+.kpi .sub { font-size: 12px; color: var(--ink-3); margin-top: 2px; }
+.kpi svg.spark { margin-top: auto; width: 100%; height: 38px; display: block; }
+.st { display: flex; gap: 22px; align-items: center; }
+.st .ring { width: 128px; height: 128px; }
+.st .ring .center b { font-size: 28px; }
+.st .ring .center b small { display: block; font-size: 10px; font-family: var(--mono); letter-spacing: .8px; text-transform: uppercase; margin-top: 4px; }
+.st .res { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.st .res .v { font-size: 24px; font-weight: 400; letter-spacing: -.8px; font-variant-numeric: tabular-nums; }
+.st .res .v small { font-size: 11.5px; color: var(--ink-3); letter-spacing: 0; margin-left: 3px; }
+.st-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; flex-wrap: wrap; }
+.st-foot .muted { font-size: 12px; }
+.st-bar { height: 3px; border-radius: 3px; background: var(--track); overflow: hidden; margin-top: 12px; }
+.st-bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--acc-hi), var(--acc-a), var(--acc-lo)); box-shadow: 0 0 10px var(--acc-glow); transition: width .3s; }
+
+/* "what's slowing my PC?" */
+.slow { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; --c: var(--good); }
+.slow-ic { width: 44px; height: 44px; border-radius: 13px; display: grid; place-items: center; flex: none;
+  background: color-mix(in srgb, var(--c) 15%, transparent); color: var(--c); box-shadow: 0 0 22px color-mix(in srgb, var(--c) 18%, transparent);
+  transition: background .4s, color .4s, box-shadow .4s; }
+.slow-txt { flex: 1; min-width: 260px; }
+.slow-txt .card-h { margin: 0 0 3px; }
+.slow-txt b { display: block; font-size: 17px; font-weight: 500; letter-spacing: -.3px; }
+.slow-txt span { color: var(--ink-2); font-size: 12.5px; }
+.slow-txt.swap { animation: swapIn .45s cubic-bezier(.2,.8,.2,1); }
+@keyframes swapIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.slow-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.slow-chips .chip { margin: 0; }
+.slow.ok .slow-ic { box-shadow: none; }
+
+/* thermals page */
+.ctiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 6px; }
+.ctile { border-radius: 9px; padding: 7px 8px; border: 1px solid var(--line); position: relative; overflow: hidden;
+  background: color-mix(in srgb, var(--c, var(--good)) calc(var(--k, 0) * 38%), var(--panel-hi)); transition: background .6s; }
+.ctile span { display: block; font-family: var(--mono); font-size: 9.5px; letter-spacing: .5px; color: var(--ink-2); text-transform: uppercase; }
+.ctile b { font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.csum { display: flex; gap: 18px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.csum div { font-family: var(--mono); font-size: 10px; letter-spacing: .8px; text-transform: uppercase; color: var(--ink-3); }
+.csum b { display: block; font-family: var(--sans); font-size: 18px; font-weight: 450; letter-spacing: -.4px; color: var(--ink); text-transform: none; }
+.sheet tr.grp td { padding: 14px 10px 6px; border-bottom: 1px solid var(--line-2); background: transparent; }
+.sheet tr.grp:hover { background: transparent; }
+.sheet tr.grp b { font-size: 13px; font-weight: 550; }
+.sheet tr.grp span { font-family: var(--mono); font-size: 10px; letter-spacing: .8px; color: var(--ink-3); text-transform: uppercase; margin-left: 10px; }
+.sheet td.nm { padding-left: 22px; }
+.sheet .tb { width: 140px; height: 5px; border-radius: 3px; background: var(--track); overflow: hidden; display: inline-block; vertical-align: middle; }
+.sheet .tb i { display: block; height: 100%; border-radius: 3px; background: var(--c); }
+.sheet .head { color: var(--ink-3); font-size: 12px; }
+
+/* activity heatmap */
+.heat-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+.heat-big { font-size: 40px; font-weight: 400; letter-spacing: -1.6px; line-height: 1; font-variant-numeric: tabular-nums; }
+.heat-big small { font-size: 13px; letter-spacing: 0; color: var(--ink-3); margin-left: 6px; }
+.heat { display: grid; grid-template-columns: 54px repeat(24, 1fr); gap: 4px; align-items: center; }
+.heat .dl, .heat .hl { font-family: var(--mono); font-size: 9.5px; letter-spacing: .6px; color: var(--ink-3); text-transform: uppercase; }
+.heat .hl { text-align: left; padding-top: 4px; }
+.heat .cell { height: 18px; border-radius: 4px; background: var(--panel-hi); position: relative; cursor: default;
+  transition: transform .15s, box-shadow .15s; }
+.heat .cell.l1 { background: color-mix(in srgb, var(--acc-a) 22%, var(--panel-hi)); }
+.heat .cell.l2 { background: color-mix(in srgb, var(--acc-a) 45%, var(--panel-hi)); }
+.heat .cell.l3 { background: color-mix(in srgb, var(--acc-a) 72%, var(--panel-hi)); }
+.heat .cell.l4 { background: var(--acc-grad); box-shadow: 0 0 12px var(--acc-glow); }
+.heat .cell.now { outline: 1px solid var(--ink-2); outline-offset: 1px; }
+.heat .cell:hover { transform: scale(1.25); z-index: 2; box-shadow: 0 0 0 1px var(--ink), 0 6px 16px rgba(0,0,0,.4); }
+.heat.anim .cell { animation: pop .45s cubic-bezier(.2,.8,.2,1.2) both; animation-delay: calc(var(--x) * 16ms + var(--y) * 22ms); }
+@keyframes pop { from { opacity: 0; transform: scale(.4); } to { opacity: 1; transform: none; } }
+.heat-foot { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-top: 14px; }
+.legend { display: flex; align-items: center; gap: 4px; font-family: var(--mono); font-size: 9.5px; letter-spacing: .8px; color: var(--ink-3); text-transform: uppercase; }
+.legend i { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+.legend span { margin: 0 4px; }
+.legend i.l1 { background: color-mix(in srgb, var(--acc-a) 22%, var(--panel-hi)); } .legend i.l2 { background: color-mix(in srgb, var(--acc-a) 45%, var(--panel-hi)); }
+.legend i.l3 { background: color-mix(in srgb, var(--acc-a) 72%, var(--panel-hi)); } .legend i.l4 { background: var(--acc-grad); }
+.insight { display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 12px; background: var(--panel-hi);
+  border: 1px solid var(--line); font-size: 12.5px; min-width: 0; }
+.insight .ic { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; flex: none;
+  background: var(--acc-soft); color: var(--acc-a); }
+.insight b { display: block; font-weight: 550; } .insight span { color: var(--ink-2); }
 
 /* updates */
 .upd-pill { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 10px; cursor: pointer;
-  font-size: 12.5px; font-weight: 600; color: #fff; background: linear-gradient(135deg, var(--acc-a), var(--acc-b));
-  box-shadow: 0 6px 18px rgba(77,141,255,.3); border: 0; text-align: left; }
+  font-size: 12.5px; font-weight: 550; color: #fff; background: var(--acc-grad);
+  box-shadow: 0 6px 18px var(--acc-glow); border: 0; text-align: left; }
 .upd { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
 .upd .ic { width: 52px; height: 52px; border-radius: 15px; display: grid; place-items: center; flex: none;
-  background: linear-gradient(135deg, var(--acc-a), var(--acc-b)); box-shadow: 0 8px 24px rgba(77,141,255,.3); }
+  background: var(--acc-grad); box-shadow: 0 8px 24px var(--acc-glow); }
 .upd .txt { flex: 1; min-width: 260px; }
 .upd .txt b { font-size: 15px; } .upd .txt p { margin: 3px 0 0; color: var(--ink-2); }
 .upd .acts { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
@@ -227,7 +382,7 @@ td.n, th.n { text-align: right; }
 main { display: flex; flex-direction: column; }
 .page { width: 100%; }
 .app-footer { margin: auto auto 0; padding: 28px 0 0; width: 100%; max-width: 1500px; text-align: center;
-  font-size: 12.5px; color: var(--ink-3); }
+  font-family: var(--mono); font-size: 10.5px; letter-spacing: .6px; color: var(--ink-3); }
 .app-footer::before { content: ""; display: block; height: 1px; background: var(--line); margin-bottom: 16px; }
 .app-footer b { color: var(--ink-2); font-weight: 600; }
 
@@ -235,7 +390,7 @@ main { display: flex; flex-direction: column; }
 .kv { display: grid; grid-template-columns: 160px 1fr; gap: 10px 16px; }
 .kv dt { color: var(--ink-2); } .kv dd { margin: 0; font-weight: 500; overflow-wrap: anywhere; }
 .empty { color: var(--ink-2); padding: 18px 0; text-align: center; }
-.sub-h { font-size: 16px; font-weight: 650; margin: 26px 0 12px; }
+.sub-h { font-family: var(--mono); font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: 1.2px; color: var(--ink-2); margin: 26px 0 12px; }
 .hw-split { display: flex; gap: 22px; flex-wrap: wrap; align-items: center; }
 .hw-split > .gauge-card { flex: 1 1 260px; }
 .hw-split > .kv { flex: 1 1 220px; grid-template-columns: 130px 1fr; }
@@ -252,9 +407,9 @@ input:focus, select:focus { border-color: var(--acc-a); }
 .form small { display: block; color: var(--ink-3); font-size: 11.5px; }
 .switch { position: relative; width: 40px; height: 22px; flex: none; display: inline-block; }
 .switch input { opacity: 0; width: 0; height: 0; }
-.switch i { position: absolute; inset: 0; border-radius: 99px; background: var(--track); border: 1px solid var(--line-2); cursor: pointer; transition: .2s; }
+.switch i { position: absolute; inset: 0; border-radius: 99px; background: var(--panel-hi); border: 1px solid var(--line-2); cursor: pointer; transition: .2s; }
 .switch i::after { content: ""; position: absolute; width: 16px; height: 16px; left: 2px; top: 2px; border-radius: 50%; background: var(--ink-2); transition: .2s; }
-.switch input:checked + i { background: var(--acc-a); border-color: var(--acc-a); }
+.switch input:checked + i { background: var(--acc-grad); border-color: var(--acc-a); box-shadow: 0 0 14px var(--acc-glow); }
 .switch input:checked + i::after { transform: translateX(18px); background: #fff; }
 button.small { padding: 4px 10px; font-size: 12px; border-radius: 8px; }
 button.danger:hover { border-color: var(--crit); color: var(--crit); }
@@ -269,8 +424,8 @@ button.danger:hover { border-color: var(--crit); color: var(--crit); }
 .banner b { display: block; }
 .tips { margin: 8px 0 0; padding-left: 18px; color: var(--ink-2); }
 .tips li { margin: 4px 0; }
-.peer .big { font-size: 22px; font-weight: 650; }
-.mono { font-family: Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
+.peer .big { font-size: 24px; font-weight: 400; letter-spacing: -.6px; }
+.mono { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
 
 /* read-only remote view */
 body.remote [data-local], body.remote .act { display: none !important; }
@@ -290,10 +445,11 @@ body.mini #miniView { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; p
 <body>
 <svg width="0" height="0" style="position:absolute">
   <defs>
-    <linearGradient id="gAcc" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4d8dff"/><stop offset="1" stop-color="#9b6bff"/></linearGradient>
-    <linearGradient id="gGood" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2fd4a7"/><stop offset="1" stop-color="#2fd47a"/></linearGradient>
-    <linearGradient id="gWarn" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fbb315"/><stop offset="1" stop-color="#ff8a4c"/></linearGradient>
-    <linearGradient id="gCrit" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff8a4c"/><stop offset="1" stop-color="#ff5263"/></linearGradient>
+    <linearGradient id="gAcc" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffb547"/><stop offset=".5" stop-color="#ff6b2c"/><stop offset="1" stop-color="#ff3d2e"/></linearGradient>
+    <linearGradient id="gBar" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffb547"/><stop offset=".55" stop-color="#ff6b2c"/><stop offset="1" stop-color="#ff3d2e"/></linearGradient>
+    <linearGradient id="gGood" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffb38a"/><stop offset="1" stop-color="#ff8547"/></linearGradient>
+    <linearGradient id="gWarn" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffb23e"/><stop offset="1" stop-color="#ff7a33"/></linearGradient>
+    <linearGradient id="gCrit" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff6b4d"/><stop offset="1" stop-color="#ff3b3b"/></linearGradient>
   </defs>
 </svg>
 
@@ -303,20 +459,23 @@ body.mini #miniView { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; p
     <div><b>PerfMon</b><small id="ver">Performance Monitor</small></div>
   </div>
   <nav id="nav">
+    <div class="nav-sec">Monitor</div>
     <a data-page="overview" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>Overview</a>
-    <a data-page="processes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Processes</a>
+    <a data-page="processes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Processes<span class="cnt" id="navProcs"></span></a>
     <a data-page="thermals"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 14.8V5a2 2 0 1 0-4 0v9.8a4 4 0 1 0 4 0z"/><path d="M12 11v6"/></svg>Thermals</a>
     <a data-page="hardware"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M10 10h4v4h-4zM9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>Hardware</a>
     <a data-page="storage"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>Storage</a>
     <a data-page="network"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M2 9a15 15 0 0 1 20 0"/><circle cx="12" cy="19.5" r="1"/></svg>Network</a>
+    <div class="nav-sec">Insights</div>
     <a data-page="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg>History</a>
+    <a data-page="benchmark" data-local><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 14l4-4"/><path d="M3.5 18a9 9 0 1 1 17 0"/></svg>Benchmark</a>
+    <div class="nav-sec">Manage</div>
     <a data-page="startup" data-local><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2v10"/><path d="M5.6 6.6a8 8 0 1 0 12.8 0"/></svg>Startup &amp; events</a>
     <a data-page="tools" data-local><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/></svg>Tools</a>
-    <a data-page="benchmark" data-local><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 14l4-4"/><path d="M3.5 18a9 9 0 1 1 17 0"/></svg>Benchmark</a>
     <a data-page="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System</a>
     <a data-page="pcs" data-local><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="4" width="13" height="10" rx="2"/><path d="M6 18h5M8.5 14v4"/><rect x="17" y="8" width="5" height="12" rx="1"/></svg>Other PCs</a>
     <a data-page="settings" data-local><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>Settings</a>
-  </nav>
+</nav>
   <div class="side-foot">
     <button class="upd-pill" id="updPill" hidden data-goto="system"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg><span id="updPillText">Update available</span></button>
     <div class="pill"><i class="pulse off" id="liveDot"></i><span id="liveText">Connecting…</span></div>
@@ -336,10 +495,42 @@ body.mini #miniView { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; p
     </div>
     <div class="grid">
       <div class="card c12 banner" id="alertBanner" hidden></div>
+      <div class="card c12 slow ok" id="slowCard">
+        <div class="slow-ic" id="slowIc"></div>
+        <div class="slow-txt" id="slowTxt"><div class="card-h"><h3>What's slowing my PC?</h3></div>
+          <b id="slowHead">Checking…</b><span id="slowSub"></span></div>
+        <div class="slow-chips" id="slowChips"></div>
+        <button class="cta act" id="slowEnd" hidden>End task</button>
+      </div>
       <div class="card c3 gauge-card" id="gCpu"></div>
       <div class="card c3 gauge-card" id="gMem"></div>
       <div class="card c3 gauge-card" id="gThird"></div>
       <div class="card c3 gauge-card" id="gBat"></div>
+
+      <div class="card c3 kpi">
+        <div class="top"><div class="card-h" style="margin:0"><h3>Download</h3></div><span class="ico down"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v14M6 12l6 6 6-6"/></svg></span></div>
+        <div class="num" id="kDown">–</div><div class="sub" id="kDownSub">Live · this PC</div>
+        <svg class="spark" id="kDownSpark" preserveAspectRatio="none"></svg>
+      </div>
+      <div class="card c3 kpi">
+        <div class="top"><div class="card-h" style="margin:0"><h3>Upload</h3></div><span class="ico up"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V6M6 12l6-6 6 6"/></svg></span></div>
+        <div class="num" id="kUp">–</div><div class="sub" id="kUpSub">Live · this PC</div>
+        <svg class="spark" id="kUpSpark" preserveAspectRatio="none"></svg>
+      </div>
+      <div class="card c6" data-local>
+        <div class="card-h"><h3>Internet speed test</h3><a class="muted" id="stWhen" data-goto="network" style="cursor:pointer" title="Speed test history">Not run yet</a></div>
+        <div class="st">
+          <div class="ring" id="stRing"></div>
+          <div class="res">
+            <div class="stat"><div class="label"><i style="--c:var(--s1)"></i>Download</div><div class="v" id="stDown">–</div></div>
+            <div class="stat"><div class="label"><i style="--c:var(--s2)"></i>Upload</div><div class="v" id="stUp">–</div></div>
+            <div class="stat"><div class="label">Ping</div><div class="v" id="stPing">–</div></div>
+          </div>
+        </div>
+        <div class="st-bar"><i id="stBar"></i></div>
+        <div class="st-foot"><span class="muted" id="stNote">Measures your connection's maximum speed against Cloudflare (uses about 35 MB).</span>
+          <button class="cta" id="stBtn">Test speed</button></div>
+      </div>
 
       <div class="card c8">
         <div class="card-h"><h3>CPU usage</h3><span class="muted">% of all cores · last 3 minutes</span></div>
@@ -426,9 +617,18 @@ body.mini #miniView { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; p
     </div>
     <div class="card temps-off" hidden id="tempSetupPage" style="margin-bottom:16px"></div>
     <div class="grid temps-on" hidden>
+      <!-- 1. verdict -->
+      <div class="card c12 slow ok" id="thermHero">
+        <div class="slow-ic" id="thermHeroIc"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 14.8V5a2 2 0 1 0-4 0v9.8a4 4 0 1 0 4 0z"/><path d="M12 11v6"/></svg></div>
+        <div class="slow-txt"><div class="card-h"><h3>Thermal status</h3></div>
+          <b id="thermHead">–</b><span id="thermSub"></span></div>
+        <div class="slow-chips" id="thermChips"></div>
+      </div>
+      <!-- 2. the three main components -->
       <div class="card c4 gauge-card" id="gtCpu"></div>
       <div class="card c4 gauge-card" id="gtDisk"></div>
       <div class="card c4 gauge-card" id="gtThird"></div>
+      <!-- 3. trend + CPU detail -->
       <div class="card c8">
         <div class="card-h"><h3>Temperature history</h3><span class="muted">°C · last 5 minutes</span></div>
         <div class="stats" id="thermStats"></div>
@@ -436,12 +636,19 @@ body.mini #miniView { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; p
       </div>
       <div class="card c4">
         <div class="card-h"><h3>Per-core temperature</h3><span class="muted" id="coreTempMeta">–</span></div>
-        <div class="temp-cells" id="coreTemps"></div>
+        <div class="ctiles" id="coreTemps"></div>
+        <div class="csum" id="coreSum"></div>
       </div>
+      <!-- 4. every sensor, grouped by hardware -->
       <div class="card c12">
         <div class="card-h"><h3>All sensors</h3><span class="muted" id="sensorCount">–</span></div>
-        <table><thead><tr><th>Sensor</th><th>Hardware</th><th class="n">Now</th><th class="n">Max</th><th class="n">Status</th></tr></thead>
+        <div class="toolbar">
+          <div class="seg" id="sensSeg"><button class="on" data-k="all">All</button><button data-k="cpu">Processor</button><button data-k="gpu">Graphics</button><button data-k="disk">Storage</button><button data-k="other">Other</button></div>
+          <input type="search" id="sensSearch" placeholder="Filter sensors…">
+        </div>
+        <table class="sheet"><thead><tr><th>Sensor</th><th>Level</th><th class="n">Now</th><th class="n">Peak</th><th class="n">Headroom</th><th class="n">Status</th></tr></thead>
           <tbody id="sensorRows"></tbody></table>
+        <p class="note">Headroom is how far each sensor is below the temperature where it counts as critical. Peak is the highest value since LibreHardwareMonitor started.</p>
       </div>
     </div>
   </section>
@@ -519,7 +726,7 @@ body.mini #miniView { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; p
         <div class="upd">
           <div class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg></div>
           <div class="txt"><b id="updTitle">Updates</b><p id="updText">Checking for updates…</p>
-            <div class="meter" id="updMeter" hidden><i id="updBar" style="width:0%;background:linear-gradient(90deg,var(--acc-a),var(--acc-b))"></i></div></div>
+            <div class="meter" id="updMeter" hidden><i id="updBar" style="width:0%;background:linear-gradient(90deg,var(--acc-hi),var(--acc-a),var(--acc-lo))"></i></div></div>
           <div class="acts">
             <a class="muted" id="updNotes" target="_blank" hidden>What's new</a>
             <button id="updCheck">Check for updates</button>
@@ -543,6 +750,19 @@ body.mini #miniView { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; p
         <div id="wifiSignal"></div><dl class="kv" id="wifiKv" style="margin-top:14px;grid-template-columns:120px 1fr"></dl></div>
       <div class="card c8"><div class="card-h"><h3>Connection quality</h3><span class="muted" id="pingMeta">ping every 5 s · last 5 minutes</span></div>
         <div class="stats" id="pingStats"></div><div class="chart" id="cPing"></div></div>
+      <div class="card c12" data-local>
+        <div class="card-h"><h3>Speed test history</h3><span class="muted" id="sthMeta">–</span></div>
+        <div class="heat-top">
+          <div class="stats" id="sthStats" style="margin:0"></div>
+          <div class="seg" id="sthRange"><button data-d="7">7 days</button><button class="on" data-d="30">30 days</button><button data-d="365">1 year</button></div>
+        </div>
+        <div class="chart" id="cSpeedHist"></div>
+        <div class="st-foot">
+          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span class="muted">Automatic tests</span>
+            <div class="seg" id="sthAuto"><button data-v="0">Off</button><button data-v="6">Every 6 hours</button><button data-v="24">Daily</button></div></div>
+          <button class="cta" id="sthRun">Test now</button>
+        </div>
+      </div>
       <div class="card c6"><div class="card-h"><h3>Apps using the internet</h3><span class="muted">open connections</span></div>
         <div class="list" id="netApps"></div></div>
       <div class="card c6"><div class="card-h"><h3>Most disk &amp; network I/O</h3><span class="muted">read / write per second</span></div>
@@ -561,6 +781,16 @@ body.mini #miniView { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; p
         <div class="gauge-card" id="gHealth"></div><ul class="tips" id="healthTips"></ul></div>
       <div class="card c8"><div class="card-h"><h3>Summary</h3><span class="muted" id="sumMeta">–</span></div>
         <div class="stats" id="sumStats" style="row-gap:16px"></div></div>
+      <div class="card c12"><div class="card-h"><h3>Activity by hour</h3><span class="muted" id="heatMeta">–</span></div>
+        <div class="heat-top">
+          <div><div class="heat-big" id="heatBig">–</div></div>
+          <div class="seg" id="heatSeg"><button class="on" data-m="cpu">CPU</button><button data-m="mem">Memory</button></div>
+        </div>
+        <div class="heat" id="heat"></div>
+        <div class="heat-foot">
+          <div class="legend"><span>Less</span><i style="background:var(--panel-hi)"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i><span>More</span></div>
+          <div class="insight" id="heatInsight" hidden><div class="ic"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div><div><b id="heatInsB"></b><span id="heatInsS"></span></div></div>
+        </div></div>
       <div class="card c12"><div class="card-h"><h3>CPU &amp; memory</h3><span class="muted">% in use · CPU throttling shown in orange</span></div>
         <div class="chart tall" id="cHCpu"></div></div>
       <div class="card c6"><div class="card-h"><h3>Temperatures</h3><span class="muted">peak per interval</span></div><div class="chart" id="cHTemp"></div></div>
@@ -708,7 +938,41 @@ const when = t => new Date(t * 1000).toLocaleString(undefined, { month: "short",
 const level = p => p >= 90 ? ["Critical", "--crit", "gCrit"] : p >= 75 ? ["High", "--serious", "gWarn"]
                  : p >= 50 ? ["Moderate", "--warn", "gAcc"] : ["Normal", "--good", "gAcc"];
 
+// ================= motion =================
+const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const easeOut = t => 1 - Math.pow(1 - t, 3);
+// Count-up numbers: countTo(el, value, fmt) tweens from what's on screen to the new value.
+// One shared rAF loop drives every tween; elements on hidden pages are set straight away.
+const TWEENS = new Map(); let tweenRaf = 0;
+function tweenFrame(now) {
+  for (const [el, w] of TWEENS) {
+    const k = Math.min(1, (now - w.t0) / w.dur), v = w.from + (w.to - w.from) * easeOut(k);
+    el._shown = v; el[w.html ? "innerHTML" : "textContent"] = w.fmt(v);
+    if (k >= 1) TWEENS.delete(el);
+  }
+  tweenRaf = TWEENS.size ? requestAnimationFrame(tweenFrame) : 0;
+}
+function countTo(el, v, fmt = pct, { html = false, dur = 700 } = {}) {
+  if (v == null || !isFinite(v)) { TWEENS.delete(el); el._shown = el._target = undefined; el.textContent = "–"; return; }
+  const from = el._shown;
+  el._target = v; el._fmt = fmt; el._html = html;
+  if (REDUCED || from === v || !el.offsetParent) {
+    TWEENS.delete(el); el._shown = v; el[html ? "innerHTML" : "textContent"] = fmt(v); return; }
+  TWEENS.set(el, { from: from ?? 0, to: v, t0: performance.now(), dur, fmt, html });
+  if (!tweenRaf) tweenRaf = requestAnimationFrame(tweenFrame);
+}
+// Replay the intro of a page: numbers count up from zero again, gauges re-sweep, charts re-draw.
+function replayIntro(page) {
+  if (REDUCED) return;
+  for (const el of page.querySelectorAll("*")) {
+    if (el._target !== undefined) { el._shown = 0; countTo(el, el._target, el._fmt, { html: el._html, dur: 900 }); }
+    if (el._ring) el._ring.replay();
+  }
+  Object.values(charts).forEach(c => { if (page.contains(c.el)) c.reveal(); });
+}
+
 // ================= ring gauge =================
+const ringPct = p => `${Math.round(p)}<small>%</small>`;
 function ring(el, { size = 112, stroke = 10 } = {}) {
   const r = (size - stroke) / 2, C = 2 * Math.PI * r;
   el.insertAdjacentHTML("afterbegin", `<svg viewBox="0 0 ${size} ${size}">
@@ -716,33 +980,60 @@ function ring(el, { size = 112, stroke = 10 } = {}) {
     <circle class="val" cx="${size/2}" cy="${size/2}" r="${r}" fill="none" stroke-width="${stroke}" stroke="url(#gAcc)"
       stroke-dasharray="${C}" stroke-dashoffset="${C}"/></svg><div class="center"><b>–</b></div>`);
   const val = el.querySelector(".val"), center = el.querySelector(".center b");
-  return { set(p, html, grad = "gAcc") { val.style.strokeDashoffset = C * (1 - Math.max(0, Math.min(100, p)) / 100);
-    val.setAttribute("stroke", `url(#${grad})`); center.innerHTML = html; } };
+  const off = p => C * (1 - Math.max(0, Math.min(100, p)) / 100);
+  let lastP = 0;
+  const api = {
+    set(p, html, grad = "gAcc") { lastP = p; val.style.strokeDashoffset = off(p); val.setAttribute("stroke", `url(#${grad})`);
+      if (html == null) countTo(center, p, ringPct, { html: true, dur: 800 });
+      else if (typeof html === "object") countTo(center, html.n, html.fmt, { html: true, dur: 1200 });  // { n, fmt }: count up to n
+      else { TWEENS.delete(center); center._shown = center._target = undefined; center.innerHTML = html; } },
+    replay() { val.style.transition = "none"; val.style.strokeDashoffset = C; val.getBoundingClientRect();
+      val.style.transition = "stroke-dashoffset 1.1s cubic-bezier(.2,.8,.2,1)"; val.style.strokeDashoffset = off(lastP);
+      setTimeout(() => val.style.transition = "", 1150); },
+  };
+  el._ring = api;
+  return api;
 }
 function gaugeCard(id, label) {
   const el = $(id);
   el.innerHTML = `<div class="ring"></div><div class="g-info"><div class="label">${label}</div><div class="big">–</div><div class="sub">–</div><span class="badge">–</span></div>`;
   const g = ring(el.querySelector(".ring")), big = el.querySelector(".big"), sub = el.querySelector(".sub"), badge = el.querySelector(".badge");
   return { set(p, { big: b, sub: s, badge: bd, grad, color, html }) {
-    g.set(p, html ?? `${Math.round(p)}<small>%</small>`, grad); big.textContent = b; sub.textContent = s;
+    g.set(p, html, grad); big.textContent = b; sub.textContent = s;
     if (bd) { badge.style.display = ""; badge.textContent = bd; badge.style.setProperty("--c", `var(${color})`); } else badge.style.display = "none"; } };
 }
 
 // ================= live chart =================
 const WINDOW = 180;
 class LineChart {
-  constructor(el, { series, max = null, fmt = v => v.toFixed(0), window = WINDOW, xfmt = null, points = false }) {
-    Object.assign(this, { el, series, fixedMax: max, fmt, window, xfmt, points, data: [], hoverX: null });
+  // bars: seconds per bar — draws the first series as averaged bars, the newest one highlighted
+  constructor(el, { series, max = null, fmt = v => v.toFixed(0), window = WINDOW, xfmt = null, points = false, bars = 0 }) {
+    Object.assign(this, { el, series, fixedMax: max, fmt, window, xfmt, points, bars, data: [], hoverX: null,
+      raf: 0, slide: null, shownMax: null, revealT0: null });
     this.canvas = document.createElement("canvas"); el.appendChild(this.canvas);
     this.tip = document.createElement("div"); this.tip.className = "tip"; el.appendChild(this.tip);
     this.ctx = this.canvas.getContext("2d");
     new ResizeObserver(() => this.draw()).observe(el);
-    el.addEventListener("mousemove", e => { this.hoverX = e.clientX - el.getBoundingClientRect().left; this.draw(); });
-    el.addEventListener("mouseleave", () => { this.hoverX = null; this.draw(); });
+    el.addEventListener("mousemove", e => { this.hoverX = e.clientX - el.getBoundingClientRect().left; this.schedule(); });
+    el.addEventListener("mouseleave", () => { this.hoverX = null; this.schedule(); });
   }
-  push(t, v) { this.data.push({ t, v }); const cut = t - this.window - 2;
-    while (this.data.length && this.data[0].t < cut) this.data.shift(); this.draw(); }
-  setData(d) { this.data = d; this.draw(); }
+  schedule() { if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.draw(); }); }
+  // the line draws itself in from the left
+  reveal() { if (!REDUCED) { this.revealT0 = performance.now(); this.schedule(); } }
+  push(t, v) {
+    const prev = this.data.at(-1)?.t;
+    // glide the time axis from where it is on screen to the new sample instead of jumping
+    if (prev != null && !REDUCED && !this.xfmt && t > prev) {
+      // samples arriving in a burst (history load) just snap; live ones glide
+      if (this.slide && performance.now() - this.slide.t0 < 50) this.slide = null;
+      else { const from = this.slide ? this.shownNow() : prev;
+        this.slide = { from, to: t, t0: performance.now(), dur: Math.min(1500, (t - prev) * 1000) }; }
+    }
+    this.data.push({ t, v }); const cut = t - this.window - 2;
+    while (this.data.length && this.data[0].t < cut) this.data.shift(); this.schedule(); }
+  setData(d) { this.data = d; this.slide = null; this.reveal(); this.schedule(); }
+  shownNow() { const w = this.slide, k = Math.min(1, (performance.now() - w.t0) / w.dur);
+    if (k >= 1) { this.slide = null; return w.to; } return w.from + (w.to - w.from) * k; }
   niceMax(m) {
     if (this.fixedMax) return this.fixedMax;
     if (m <= 0) return 1024;
@@ -756,15 +1047,22 @@ class LineChart {
     if (canvas.width !== W * dpr || canvas.height !== H * dpr) { canvas.width = W * dpr; canvas.height = H * dpr; }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
     const pad = { l: 62, r: 6, t: 10, b: 22 }, pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
-    const D = this.data, now = D.length ? D.at(-1).t : Date.now() / 1000;
+    const D = this.data, lastT = D.length ? D.at(-1).t : Date.now() / 1000;
+    const now = this.slide ? this.shownNow() : lastT;
+    let animating = !!this.slide;
     let t0 = now - this.window, span = this.window;
     if (this.xfmt) { // history chart: fit the runs, with a little margin so end points aren't clipped
       if (D.length <= 1) { t0 = now - 0.5; span = 1; }
       else { const full = now - D[0].t, m = full * 0.04; t0 = D[0].t - m; span = full + 2 * m; } }
     let m = 0; for (const d of D) for (const v of d.v) if (v != null) m = Math.max(m, v);
-    const max = this.fixedMax ?? (this.xfmt ? Math.max(100, Math.ceil(m * 1.15 / 100) * 100) : this.niceMax(m));
+    const target = this.fixedMax ?? (this.xfmt ? Math.max(100, Math.ceil(m * 1.15 / 100) * 100) : this.niceMax(m));
+    // ease the y-scale toward its new top so a rescale doesn't snap
+    let max = target;
+    if (!REDUCED && this.shownMax != null && Math.abs(this.shownMax - target) > target * 0.005) {
+      max = this.shownMax + (target - this.shownMax) * 0.14; animating = true; }
+    this.shownMax = max;
     const X = t => pad.l + pw * (t - t0) / span, Y = v => pad.t + ph * (1 - v / max);
-    const font = "11px 'Segoe UI', system-ui, sans-serif";
+    const font = "10px 'Geist Mono', 'Cascadia Mono', Consolas, monospace";
     ctx.font = font; ctx.fillStyle = css("--ink-3"); ctx.textBaseline = "middle"; ctx.lineWidth = 1;
     for (let i = 0; i <= 4; i++) { const v = max * i / 4, y = Math.round(Y(v)) + .5;
       ctx.strokeStyle = i === 0 ? css("--axis") : css("--grid"); ctx.setLineDash(i === 0 ? [] : [3, 4]);
@@ -777,8 +1075,27 @@ class LineChart {
     else if (D.length) { ctx.textAlign = "left"; ctx.fillText(this.xfmt(D[0].t), pad.l, H - pad.b + 7);
       ctx.textAlign = "right"; ctx.fillText(this.xfmt(D.at(-1).t), W - pad.r, H - pad.b + 7); }
 
-    ctx.save(); ctx.beginPath(); ctx.rect(pad.l, pad.t - 4, pw, ph + 6); ctx.clip();
-    this.series.forEach((s, si) => {
+    let rv = 1;
+    if (this.revealT0 != null) { const k = (performance.now() - this.revealT0) / 1100;
+      if (k >= 1) this.revealT0 = null; else { rv = easeOut(Math.max(0, k)); animating = true; } }
+    ctx.save(); ctx.beginPath(); ctx.rect(pad.l, pad.t - 4, pw * rv, ph + 6); ctx.clip();
+    if (this.bars) {
+      const B = this.bars, buckets = new Map();
+      for (const d of D) { const v = d.v[0]; if (v == null) continue; const k = Math.floor(d.t / B);
+        const b = buckets.get(k) ?? { s: 0, n: 0 }; b.s += v; b.n++; buckets.set(k, b); }
+      const keys = [...buckets.keys()], lastK = keys.at(-1), bw = Math.max(2, pw * B / span * 0.64);
+      const hoverK = this.hoverX != null ? Math.round((t0 + (this.hoverX - pad.l) / pw * span) / B) : null;
+      const acc = css("--acc-a"), glow = css("--acc-glow"), bar = css("--bar"), barHi = css("--bar-hi");
+      for (const k of keys) {
+        const b = buckets.get(k), y = Y(b.s / b.n), x = X(k * B) - bw / 2, h = Math.max(2, Y(0) - y), now = k === lastK;
+        if (now) { const g = ctx.createLinearGradient(0, Y(0) - h, 0, Y(0));
+          g.addColorStop(0, css("--acc-hi")); g.addColorStop(.55, acc); g.addColorStop(1, css("--acc-lo")); ctx.fillStyle = g; }
+        else ctx.fillStyle = k === hoverK ? barHi : bar;
+        if (now) { ctx.shadowColor = glow; ctx.shadowBlur = 20; }
+        ctx.beginPath(); ctx.roundRect(x, Y(0) - h, bw, h, [3, 3, 0, 0]); ctx.fill(); ctx.shadowBlur = 0;
+      }
+    }
+    if (!this.bars) this.series.forEach((s, si) => {
       if (D.length < 2 && !this.points) return;
       const col = css(s.color), pts = D.filter(d => d.v[si] != null).map(d => [X(d.t), Y(d.v[si])]);
       const path = () => { ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
@@ -802,21 +1119,22 @@ class LineChart {
       let best = D[0]; for (const d of D) if (Math.abs(d.t - t) < Math.abs(best.t - t)) best = d;
       const x = X(best.t);
       ctx.strokeStyle = css("--axis"); ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(x + .5, pad.t); ctx.lineTo(x + .5, pad.t + ph); ctx.stroke(); ctx.setLineDash([]);
-      this.series.forEach((s, si) => { if (best.v[si] == null) return; ctx.beginPath(); ctx.arc(x, Y(best.v[si]), 5, 0, 7);
+      if (!this.bars) this.series.forEach((s, si) => { if (best.v[si] == null) return; ctx.beginPath(); ctx.arc(x, Y(best.v[si]), 5, 0, 7);
         ctx.fillStyle = css(s.color); ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = css("--panel-solid"); ctx.stroke(); });
-      const ago = Math.round(now - best.t);
+      const ago = Math.round(lastT - best.t);
       const head = this.xfmt ? new Date(best.t * 1000).toLocaleString() : `${ago ? ago + "s ago" : "now"} · ${new Date(best.t * 1000).toLocaleTimeString()}`;
       this.tip.innerHTML = `<div class="k">${head}</div>` + this.series.map((s, si) =>
         best.v[si] == null ? "" : `<div><i style="background:var(${s.color})"></i>${s.name}: <b>${this.fmt(best.v[si])}</b></div>`).join("");
       this.tip.style.display = "block"; const tw = this.tip.offsetWidth;
       this.tip.style.left = (x + 14 + tw > W ? x - tw - 14 : x + 14) + "px"; this.tip.style.top = "6px";
     } else this.tip.style.display = "none";
+    if (animating) this.schedule();
   }
 }
 
 // ================= setup =================
 const charts = {
-  cpu: new LineChart($("cCpu"), { series: [{ name: "CPU", color: "--s1" }], max: 100, fmt: pct }),
+  cpu: new LineChart($("cCpu"), { series: [{ name: "CPU", color: "--s1" }], max: 100, fmt: pct, bars: 5 }),
   mem: new LineChart($("cMem"), { series: [{ name: "RAM", color: "--s1" }, { name: "Page file", color: "--s2" }], max: 100, fmt: pct }),
   disk: new LineChart($("cDisk"), { series: [{ name: "Read", color: "--s1" }, { name: "Write", color: "--s2" }], fmt: fmtRate }),
   net: new LineChart($("cNet"), { series: [{ name: "Download", color: "--s1" }, { name: "Upload", color: "--s2" }], fmt: fmtRate }),
@@ -832,10 +1150,54 @@ function go(page) {
   if (!document.getElementById("p-" + page)) page = "overview";
   history.replaceState(null, "", "#" + page);
   document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.page === page));
-  document.querySelectorAll(".page").forEach(p => p.classList.toggle("on", p.id === "p-" + page));
+  moveNavInd(!go.booted);
+  const prev = document.querySelector(".page.on"), el = $("p-" + page);
+  el.querySelectorAll(".card").forEach((c, i) => c.style.setProperty("--i", i));
+  document.querySelectorAll(".page").forEach(p => p.classList.toggle("on", p === el));
   requestAnimationFrame(redrawAll);
+  if (prev !== el || !go.booted) requestAnimationFrame(() => replayIntro(el));
+  go.booted = true;
   if (typeof onPage === "function") onPage(page);
 }
+// "PERFMON / PAGE" eyebrow above each page title
+document.querySelectorAll(".page").forEach(pg => { const h = pg.querySelector(".page-head h1"); if (!h) return;
+  const name = document.querySelector(`#nav a[data-page="${pg.id.slice(2)}"]`)?.childNodes;
+  const label = name ? [...name].filter(n => n.nodeType === 3).map(n => n.textContent).join("").trim() : h.textContent;
+  h.insertAdjacentHTML("beforebegin", `<div class="crumb">PerfMon / <b>${esc(label)}</b></div>`); });
+// ---- sliding tab indicators ----
+const navEl = $("nav");
+navEl.classList.add("js-ind");
+navEl.insertAdjacentHTML("afterbegin", `<div class="nav-ind hover"></div><div class="nav-ind active"></div>`);
+const [navHover, navActive] = navEl.querySelectorAll(".nav-ind");
+const placeInd = (ind, a) => { if (!a || !a.offsetParent) return false;
+  ind.style.transform = `translateY(${a.offsetTop}px)`; ind.style.height = a.offsetHeight + "px"; return true; };
+function moveNavInd(instant) {
+  if (instant || REDUCED) navActive.style.transition = "none";
+  placeInd(navActive, navEl.querySelector("a.on"));
+  if (instant || REDUCED) { navActive.offsetWidth; navActive.style.transition = ""; }
+}
+navEl.addEventListener("pointerover", e => { const a = e.target.closest("a"); if (!a) return;
+  if (!navHover.classList.contains("show")) { navHover.style.transition = "none"; placeInd(navHover, a); navHover.offsetWidth; navHover.style.transition = ""; }
+  placeInd(navHover, a); navHover.classList.add("show"); });
+navEl.addEventListener("pointerleave", () => navHover.classList.remove("show"));
+// segmented controls: one thumb slides to whichever button has .on (works whatever code sets it)
+function syncThumb(seg, instant) {
+  const on = seg.querySelector("button.on"), th = seg.querySelector(".thumb");
+  if (!on || !on.offsetParent) return;
+  if (instant || REDUCED) th.style.transition = "none";
+  th.style.width = on.offsetWidth + "px"; th.style.transform = `translateX(${on.offsetLeft}px)`;
+  if (instant || REDUCED) { th.offsetWidth; th.style.transition = ""; }
+}
+document.querySelectorAll(".seg").forEach(seg => {
+  seg.classList.add("js-thumb"); seg.insertAdjacentHTML("afterbegin", `<span class="thumb"></span>`);
+  new MutationObserver(() => syncThumb(seg)).observe(seg, { subtree: true, attributes: true, attributeFilter: ["class"] });
+  new ResizeObserver(() => syncThumb(seg, true)).observe(seg);   // also fires when its page becomes visible
+});
+addEventListener("resize", () => moveNavInd(true));
+document.fonts?.ready.then(() => { moveNavInd(true); redrawAll(); });
+// card spotlight follows the cursor
+addEventListener("pointermove", e => { const c = e.target.closest?.(".card"); if (!c || REDUCED) return;
+  const r = c.getBoundingClientRect(); c.style.setProperty("--mx", `${e.clientX - r.left}px`); c.style.setProperty("--my", `${e.clientY - r.top}px`); });
 document.querySelectorAll("#nav a, [data-goto]").forEach(a => a.onclick = () => go(a.dataset.page || a.dataset.goto));
 addEventListener("hashchange", () => go(location.hash.slice(1)));
 
@@ -897,20 +1259,20 @@ function render(s) {
 
   // stats
   const cpuVals = charts.cpu.data.map(d => d.v[0]);
-  $("sCpuNow").textContent = pct(s.cpu);
-  $("sCpuAvg").textContent = pct(cpuVals.reduce((a, b) => a + b, 0) / cpuVals.length);
-  $("sCpuPeak").textContent = pct(Math.max(...cpuVals));
-  $("sCpuFreq").textContent = s.freq ? `${(s.freq / 1000).toFixed(2)} GHz` : "–";
-  $("sRam").textContent = pct(s.mem.percent); $("sSwap").textContent = pct(s.swap.percent);
-  $("sRead").textContent = fmtRate(s.disk_io.read); $("sWrite").textContent = fmtRate(s.disk_io.write);
-  $("sRx").textContent = fmtRate(s.net.rx); $("sTx").textContent = fmtRate(s.net.tx);
+  countTo($("sCpuNow"), s.cpu);
+  countTo($("sCpuAvg"), cpuVals.reduce((a, b) => a + b, 0) / cpuVals.length);
+  countTo($("sCpuPeak"), Math.max(...cpuVals));
+  countTo($("sCpuFreq"), s.freq ? s.freq / 1000 : null, v => `${v.toFixed(2)} GHz`);
+  countTo($("sRam"), s.mem.percent); countTo($("sSwap"), s.swap.percent);
+  countTo($("sRead"), s.disk_io.read, fmtRate); countTo($("sWrite"), s.disk_io.write, fmtRate);
+  countTo($("sRx"), s.net.rx, fmtRate); countTo($("sTx"), s.net.tx, fmtRate);
 
   // cores
   const coresEl = $("cores");
   if (coresEl.children.length !== s.cores.length)
     coresEl.innerHTML = s.cores.map((_, i) => `<div class="core"><div class="fill"></div><span>Core ${i}</span><b>–</b></div>`).join("");
   s.cores.forEach((v, i) => { const el = coresEl.children[i];
-    el.querySelector(".fill").style.height = v + "%"; el.querySelector("b").textContent = pct(v); el.title = `Core ${i}: ${v}%`; });
+    el.querySelector(".fill").style.height = v + "%"; countTo(el.querySelector("b"), v, pct, { dur: 500 }); el.title = `Core ${i}: ${v}%`; });
   $("coreMeta").textContent = `${s.cores.length} logical processors`;
 
   // mini lists
@@ -918,6 +1280,7 @@ function render(s) {
   $("miniProcs").innerHTML = mini(s.procs_cpu, p => `${p.cpu.toFixed(1)}%`);
   $("miniMem").innerHTML = mini(s.procs_mem, p => fmtBytes(p.mem));
 
+  renderSpeedLive(); renderSlow(s);
   renderProcs(); renderDrives(); renderNow(); renderTemps(s); renderHardware(s); renderAlertBanner(s); renderNetLive(s);
 }
 
@@ -1138,21 +1501,68 @@ function renderTemps(s) {
   const lc = tempLevel("cpu", t.cpu ?? t.gpu), tb = $("thermBadge");
   tb.textContent = { Normal: "All temperatures normal", Warm: "Running warm", Hot: "Running hot", Critical: "Overheating", "–": "–" }[lc[0]];
   tb.style.setProperty("--c", `var(${lc[1]})`);
+  renderThermHero(t, s);
+  // per-core tiles: tint grows from cool to the core's status colour
   const ct = $("coreTemps");
   if (ct.children.length !== cores.length)
-    ct.innerHTML = cores.map(() => `<div class="trow"><span></span><div class="b"><i></i></div><b>–</b></div>`).join("");
+    ct.innerHTML = cores.map(() => `<div class="ctile"><span></span><b>–</b></div>`).join("");
   cores.forEach((x, i) => {
     const el = ct.children[i], [, c] = tempLevel("cpu", x.value);
-    el.style.setProperty("--c", `var(${c})`); el.querySelector("i").style.width = Math.min(100, x.value) + "%";
-    el.querySelector("span").textContent = x.name; el.querySelector("b").textContent = fmtT(x.value);
-    el.title = `${x.name}: ${x.value}°C (peak ${fmtT(x.max)})`;
+    el.style.setProperty("--c", `var(${c})`); el.style.setProperty("--k", Math.max(.15, Math.min(1, (x.value - 30) / 65)).toFixed(2));
+    el.querySelector("span").textContent = x.name.replace(/^CPU\s*/i, "").replace(/#/, ""); el.querySelector("b").textContent = fmtT(x.value);
+    el.title = `${x.name}: ${fmtT(x.value)} (peak ${fmtT(x.max)})`;
   });
+  const vals = cores.map(x => x.value), avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+  $("coreSum").innerHTML = vals.length ? `<div>Average<b>${fmtT(avg)}</b></div><div>Hottest<b>${fmtT(Math.max(...vals))}</b></div>` +
+    `<div>Spread<b>${Math.round(cT(Math.max(...vals)) - cT(Math.min(...vals)))}°</b></div>` : "";
+  $("coreSum").hidden = !vals.length;
   $("coreTempMeta").textContent = cores.length ? `${cores.length} sensors` : "not reported";
-  $("sensorCount").textContent = `${t.sensors.length} sensors`;
-  $("sensorRows").innerHTML = t.sensors.map(x => { const [l, c] = tempLevel(x.kind, x.value, x.limits);
-    return `<tr><td>${esc(x.name)}</td><td class="muted">${esc(x.hw || "–")}</td><td class="n"><b>${fmtT(x.value)}</b></td>
-      <td class="n muted">${fmtT(x.max)}</td><td class="n"><span class="chip" style="--c:var(${c})">${l}</span></td></tr>`; }).join("");
+  renderSensorSheet(t);
 }
+
+// ---- thermals: verdict, and the grouped sensor sheet ----
+const tempLimit = (kind, lim) => kind === "cpu" ? 95 : kind === "gpu" ? 90 : kind === "disk" ? (lim?.crit ?? 75) : 90;
+const SENS_GROUPS = [["cpu", "Processor"], ["gpu", "Graphics"], ["disk", "Storage"], ["board", "Motherboard"], ["ram", "Memory"], ["battery", "Battery"], ["other", "Other"]];
+let sensKind = "all", sensQuery = "";
+function renderThermHero(t, s) {
+  const hot = t.sensors.reduce((a, x) => { const h = tempLimit(x.kind, x.limits) - x.value; return !a || h < a.h ? { x, h } : a; }, null);
+  const [l, c] = tempLevel("cpu", t.cpu ?? t.gpu), card = $("thermHero");
+  card.classList.toggle("ok", l === "Normal"); card.style.setProperty("--c", `var(${c})`);
+  $("thermHead").textContent = { Normal: "All temperatures are normal", Warm: "Running warm, but within limits", Hot: "Running hot", Critical: "Overheating: let it cool down", "–": "–" }[l];
+  $("thermSub").textContent = hot ? `Closest to its limit: ${hot.x.name}${hot.x.hw ? ` (${hot.x.hw})` : ""} at ${fmtT(hot.x.value)}, ` +
+    `${Math.max(0, Math.round(cT(hot.x.value + hot.h) - cT(hot.x.value)))}° below critical.` : "";
+  const th = s.throttle;
+  $("thermChips").innerHTML = (th?.known ? `<span class="chip" style="--c:var(${th.active ? "--serious" : "--good"})">${th.active ? "Throttling" : "Full speed"}</span>` : "") +
+    `<span class="chip" style="--c:var(--ink-3)">Peak ${fmtT(Math.max(...Object.values(sessionMax).filter(v => v != null), 0) || null)}</span>` +
+    `<span class="chip" style="--c:var(--ink-3)">${t.sensors.length} sensors</span>`;
+}
+function renderSensorSheet(t) {
+  const q = sensQuery.toLowerCase();
+  const known = new Set(["cpu", "gpu", "disk"]);
+  const list = t.sensors.filter(x => (sensKind === "all" || (sensKind === "other" ? !known.has(x.kind) : x.kind === sensKind)) &&
+    (!q || `${x.name} ${x.hw}`.toLowerCase().includes(q)));
+  $("sensorCount").textContent = list.length === t.sensors.length ? `${t.sensors.length} sensors` : `${list.length} of ${t.sensors.length} sensors`;
+  let html = "";
+  for (const [kind, label] of SENS_GROUPS) {
+    // group by hardware within each kind
+    const byHw = {};
+    for (const x of list.filter(x => (SENS_GROUPS.some(([k]) => k === x.kind) ? x.kind : "other") === kind)) (byHw[x.hw || label] ??= []).push(x);
+    for (const [hw, xs] of Object.entries(byHw)) {
+      xs.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));  // stable order, rows don't jump
+      html += `<tr class="grp"><td colspan="6"><b>${esc(hw)}</b><span>${label} · ${xs.length} sensor${xs.length > 1 ? "s" : ""} · hottest ${fmtT(Math.max(...xs.map(x => x.value)))}</span></td></tr>`;
+      html += xs.map(x => { const [l, c] = tempLevel(x.kind, x.value, x.limits), lim = tempLimit(x.kind, x.limits), head = lim - x.value;
+        return `<tr style="--c:var(${c})"><td class="nm">${esc(x.name)}</td>
+          <td><span class="tb"><i style="width:${Math.max(3, Math.min(100, x.value / lim * 100))}%"></i></span></td>
+          <td class="n"><b>${fmtT(x.value)}</b></td><td class="n muted">${fmtT(x.max)}</td>
+          <td class="n head">${head > 0 ? `${Math.round(cT(lim) - cT(x.value))}° left` : "at limit"}</td>
+          <td class="n"><span class="chip" style="--c:var(${c})">${l}</span></td></tr>`; }).join("");
+    }
+  }
+  $("sensorRows").innerHTML = html || `<tr><td colspan="6" class="empty">No sensors match.</td></tr>`;
+}
+document.querySelectorAll("#sensSeg button").forEach(b => b.onclick = () => { sensKind = b.dataset.k;
+  document.querySelectorAll("#sensSeg button").forEach(x => x.classList.toggle("on", x === b)); if (last?.temps) renderSensorSheet(last.temps); });
+$("sensSearch").oninput = e => { sensQuery = e.target.value; if (last?.temps) renderSensorSheet(last.temps); };
 
 function renderProcs() {
   if (!last) return;
@@ -1167,6 +1577,7 @@ function renderProcs() {
     <td class="n muted">${p.conns || "–"}</td>
     <td class="n act">${p.pid <= 4 ? "" : `<button class="small danger" onclick="endTask(${p.pid}, '${esc(cleanName(p.name)).replace(/'/g, "\\'")}')">End task</button>`}</td></tr>`).join("")
     || `<tr><td colspan="7" class="empty">No matching processes in the top 15</td></tr>`;
+  $("navProcs").textContent = last.proc_count ?? "";
   $("procMeta").textContent = `${last.proc_count ?? "–"} processes running · showing the top 15 ` +
     ({ cpu: "by CPU", mem: "by memory", io: "by disk & network I/O", net: "with open internet connections" })[procSort];
 }
@@ -1174,9 +1585,10 @@ document.querySelectorAll("#procSeg button").forEach(b => b.onclick = () => { pr
   document.querySelectorAll("#procSeg button").forEach(x => x.classList.toggle("on", x === b)); renderProcs(); });
 $("procSearch").oninput = e => { procFilter = e.target.value.trim().toLowerCase(); renderProcs(); };
 async function endTask(pid, name) {
-  if (!confirm(`End ${name}?\n\nUnsaved work in this app will be lost.`)) return;
+  if (!confirm(`End ${name}?\n\nUnsaved work in this app will be lost.`)) return null;
   const r = await post("/api/proc/kill", { pid });
   $("procMeta").textContent = r.message || (r.ok ? "Done." : "Couldn't end the app.");
+  return r;
 }
 
 const driveRings = {};
@@ -1190,7 +1602,7 @@ function renderDrives() {
       <div class="big"></div><div class="sub"></div></div><div class="meter"><i></i></div></div></div>`);
       el = wrap.lastElementChild; driveRings[d.mount] = ring(el.querySelector(".ring"), { size: 96, stroke: 9 }); }
     const [, c, g] = level(d.percent);
-    driveRings[d.mount].set(d.percent, `${Math.round(d.percent)}<small>%</small>`, g);
+    driveRings[d.mount].set(d.percent, null, g);
     el.querySelector(".big").textContent = `${fmtBytes(d.total - d.used)} free`;
     el.querySelector(".sub").textContent = `${fmtBytes(d.used)} used of ${fmtBytes(d.total)}`;
     const m = el.querySelector(".meter i"); m.style.width = d.percent + "%"; m.style.background = `var(${c})`;
@@ -1241,12 +1653,12 @@ function renderSteps(st) {
 }
 function renderResult(r, when) {
   const sc = r.score, p = Math.min(100, sc / 15);
-  scoreRing.set(p, `${sc}<br><small>score</small>`, sc >= 1000 ? "gGood" : "gAcc");
+  scoreRing.set(p, { n: sc, fmt: v => `${Math.round(v)}<br><small>score</small>` }, sc >= 1000 ? "gGood" : "gAcc");
   $("benchWhen").textContent = `Last run ${new Date(when * 1000).toLocaleString()}` + (r.plugged === false ? " · on battery" : "");
   $("benchMetrics").innerHTML = METRICS.map(([k, label, unit, note]) => {
     const v = r[k], w = Math.min(100, v / REF[k] * 100);
     return `<div class="bm"><div class="label">${label}</div><div class="v">${v.toLocaleString()} <small>${unit}</small></div>
-      <div class="meter"><i style="width:${w}%;background:linear-gradient(90deg,var(--acc-a),var(--acc-b))"></i></div><div class="note">${note}</div></div>`;
+      <div class="meter"><i style="width:${w}%;background:linear-gradient(90deg,var(--acc-hi),var(--acc-a),var(--acc-lo))"></i></div><div class="note">${note}</div></div>`;
   }).join("");
 }
 async function loadBenchHistory() {
@@ -1340,6 +1752,155 @@ async function loadNetwork() {
   pingChart.setData(pts);
 }
 
+// ================= what's slowing my PC? =================
+// Picks the single biggest reason from the live sample; a new reason must hold for 3 samples
+// before the card switches, so it doesn't flicker around a threshold.
+const SLOW_IC = {
+  ok: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  cpu: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M10 10h4v4h-4zM9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/>',
+  mem: '<rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 7v10M11 7v10M15 7v10M3 20h18"/>',
+  temp: '<path d="M14 14.8V5a2 2 0 1 0-4 0v9.8a4 4 0 1 0 4 0z"/><path d="M12 11v6"/>',
+  disk: '<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/>',
+};
+function diagnose(s) {
+  const nm = p => cleanName(p.name);
+  const P = (s.procs_cpu || []).filter(p => !/idle/i.test(p.name)), topC = P[0], topM = (s.procs_mem || [])[0], topIO = (s.procs_io || [])[0];
+  const out = [];
+  if (s.throttle?.active) out.push({ key: "throttle", sev: 3, ic: "cpu", c: "--serious", head: "Your CPU is slowing itself down",
+    sub: "It's throttling, usually because of heat or a power limit. Plug in the charger, check the vents, or close heavy apps.", proc: topC?.cpu >= 15 ? topC : null });
+  const t = s.temps?.cpu, tl = tempLevel("cpu", t);
+  if (t != null && (tl[0] === "Hot" || tl[0] === "Critical")) out.push({ key: "temp", sev: tl[0] === "Critical" ? 4 : 3, ic: "temp", c: tl[1],
+    head: `The processor is running hot (${fmtT(t)})`, proc: topC?.cpu >= 10 ? topC : null,
+    sub: topC?.cpu >= 10 ? `${nm(topC)} is the biggest load at ${topC.cpu.toFixed(0)}% CPU.` : "Make sure the vents aren't blocked and the fan can breathe." });
+  if (s.cpu >= 60) {
+    if (topC?.cpu >= 15) out.push({ key: "cpu:" + topC.name, sev: s.cpu >= 90 ? 4 : 2, ic: "cpu", c: level(s.cpu)[1], proc: topC,
+      head: `${nm(topC)} is using ${topC.cpu.toFixed(0)}% of your CPU`, sub: `Total CPU is at ${Math.round(s.cpu)}%. ${nm(topC)} is also using ${fmtBytes(topC.mem)} of memory.` });
+    else out.push({ key: "cpu-many", sev: 2, ic: "cpu", c: level(s.cpu)[1], head: `Many apps together are using ${Math.round(s.cpu)}% CPU`,
+      sub: topC ? `No single app stands out. The busiest is ${nm(topC)} at ${topC.cpu.toFixed(0)}%.` : "No single app stands out." });
+  }
+  if (s.mem.percent >= 85 && topM) out.push({ key: "mem:" + topM.name, sev: s.mem.percent >= 95 ? 4 : 2, ic: "mem", c: memLevel(s.mem.percent)[1], proc: topM,
+    head: `Memory is almost full (${Math.round(s.mem.percent)}%)`, sub: `${nm(topM)} is using the most: ${fmtBytes(topM.mem)}. Closing it frees memory for other apps.` });
+  const io = topIO ? topIO.io_r + topIO.io_w : 0;
+  if (io >= 50e6) out.push({ key: "io:" + topIO.name, sev: 1, ic: "disk", c: "--warn", proc: topIO,
+    head: `${nm(topIO)} is reading and writing ${fmtRate(io)}`, sub: "Heavy disk activity can make other apps slow to open." });
+  const d = (s.partitions || [])[0];
+  if (d && d.percent >= 95) out.push({ key: "disk", sev: 2, ic: "disk", c: "--serious",
+    head: `Drive ${d.mount.replace(/\\$/, "")} is almost full (${Math.round(d.percent)}%)`,
+    sub: `Only ${fmtBytes(d.total - d.used)} free. Windows slows down when the system drive is full. Try Tools → Cleanup.` });
+  if (!out.length) return { key: "ok", sev: 0, ic: "ok", c: "--good", head: "Nothing is slowing your PC down",
+    sub: topC ? `Busiest app right now: ${nm(topC)} at ${topC.cpu.toFixed(1)}% CPU.` : "All quiet." };
+  return out.sort((a, b) => b.sev - a.sev)[0];
+}
+let slowCur = null, slowPend = null, slowN = 0, slowProc = null;
+function renderSlow(s) {
+  const d = diagnose(s);
+  if (!slowCur || d.key === slowCur.key) slowCur = d;
+  else if (slowPend === d.key && ++slowN >= 3) { slowCur = d; slowPend = null; }
+  else if (slowPend !== d.key) { slowPend = d.key; slowN = 1; }
+  if (slowPend && slowCur.key === d.key) slowPend = null;
+  const x = slowCur, card = $("slowCard"), txt = $("slowTxt");
+  if (card.dataset.key !== x.key) {
+    card.dataset.key = x.key; txt.classList.remove("swap"); txt.offsetWidth; if (!REDUCED) txt.classList.add("swap");
+    $("slowIc").innerHTML = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${SLOW_IC[x.ic]}</svg>`;
+  }
+  card.classList.toggle("ok", x.key === "ok"); card.style.setProperty("--c", `var(${x.c})`);
+  $("slowHead").textContent = x.head; $("slowSub").textContent = x.sub;
+  const [ml, mc] = memLevel(s.mem.percent);
+  $("slowChips").innerHTML = `<span class="chip" style="--c:var(${level(s.cpu)[1]})">CPU ${Math.round(s.cpu)}%</span>` +
+    `<span class="chip" style="--c:var(${mc})">Memory ${Math.round(s.mem.percent)}%</span>` +
+    (s.temps?.cpu != null ? `<span class="chip" style="--c:var(${tempLevel("cpu", s.temps.cpu)[1]})">${fmtT(s.temps.cpu)}</span>` : "");
+  slowProc = x.proc || null;
+  const b = $("slowEnd"); b.hidden = !slowProc;
+  if (slowProc) b.textContent = `End ${cleanName(slowProc.name)}`;
+}
+$("slowEnd").onclick = async () => { const p = slowProc; if (!p) return;
+  const r = await endTask(p.pid, cleanName(p.name));
+  if (r) $("slowSub").textContent = r.message || (r.ok ? `${cleanName(p.name)} was closed.` : "Couldn't end the app."); };
+
+// ================= internet speed =================
+// live: bits per second from the sampler's byte rates; test: Cloudflare speed test run by the server
+const fmtMbps = m => m == null ? "–" : m >= 100 ? m.toFixed(0) : m >= 10 ? m.toFixed(1) : m >= 1 ? m.toFixed(2) : m.toFixed(3);
+const mbpsHtml = m => `${fmtMbps(m)}<small>Mbps</small>`;
+function spark(svg, vals) {
+  const W = 200, H = 38, n = vals.length; if (!n) return;
+  const max = Math.max(...vals, 1e-6), bw = W / n;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.innerHTML = vals.map((v, i) => { const h = Math.max(1.5, v / max * (H - 2));
+    return `<rect x="${(i * bw + bw * .18).toFixed(1)}" y="${(H - h).toFixed(1)}" width="${(bw * .64).toFixed(1)}" height="${h.toFixed(1)}" rx="1.2"
+      fill="${i === n - 1 ? "url(#gBar)" : "var(--bar-hi)"}"${i === n - 1 ? ' style="filter:drop-shadow(0 0 4px var(--acc-glow))"' : ""}/>`; }).join("");
+}
+function renderSpeedLive() {
+  const D = charts.net.data.slice(-40); if (!D.length) return;
+  const down = D.map(d => (d.v[0] ?? 0) * 8 / 1e6), up = D.map(d => (d.v[1] ?? 0) * 8 / 1e6);
+  const all = charts.net.data, pk = i => Math.max(...all.map(d => (d.v[i] ?? 0) * 8 / 1e6));
+  countTo($("kDown"), down.at(-1), mbpsHtml, { html: true, dur: 600 });
+  countTo($("kUp"), up.at(-1), mbpsHtml, { html: true, dur: 600 });
+  $("kDownSub").textContent = `Peak ${fmtMbps(pk(0))} Mbps · last 3 min`;
+  $("kUpSub").textContent = `Peak ${fmtMbps(pk(1))} Mbps · last 3 min`;
+  spark($("kDownSpark"), down); spark($("kUpSpark"), up);
+}
+const stRing = ring($("stRing"), { size: 128, stroke: 10 });
+const stScale = m => [10, 25, 50, 100, 250, 500, 1000, 2500].find(x => m <= x) ?? 10000;  // gauge full-scale, Mbps
+const ST_WORDS = { ping: "Measuring ping…", download: "Testing download…", upload: "Testing upload…" };
+let stTimer = 0;
+function renderSpeedTest(st) {
+  const running = st.phase in ST_WORDS, r = st.result;
+  $("stBtn").disabled = running; $("stBtn").textContent = running ? "Testing…" : r ? "Test again" : "Test speed";
+  $("sthRun").disabled = running; $("sthRun").textContent = running ? "Testing…" : "Test now";
+  if (stWasRunning && !running && curPage === "network") loadSpeedHistory().catch(() => {});
+  stWasRunning = running;
+  $("stBar").style.width = running ? `${(["ping", "download", "upload"].indexOf(st.phase) + st.progress) / 3 * 100}%` : "0%";
+  if (running) {
+    const m = st.live || 0, lbl = st.phase === "ping" ? "ping" : st.phase;
+    stRing.set(st.phase === "ping" ? 3 : m / stScale(m) * 100, { n: m, fmt: v => `${fmtMbps(v)}<small>${lbl} · Mbps</small>` },
+      st.phase === "upload" ? "gGood" : "gAcc");
+    $("stNote").textContent = ST_WORDS[st.phase];
+  } else if (r) {
+    stRing.set(r.down / stScale(r.down) * 100, { n: r.down, fmt: v => `${fmtMbps(v)}<small>Mbps down</small>` });
+    $("stNote").textContent = st.phase === "error" ? st.error : "Measured against Cloudflare (speed.cloudflare.com). Uses about 35 MB.";
+  } else {
+    stRing.set(0, `–<small>Mbps</small>`);
+    if (st.phase === "error") $("stNote").textContent = st.error;
+  }
+  if (r) {
+    countTo($("stDown"), r.down, mbpsHtml, { html: true }); countTo($("stUp"), r.up, mbpsHtml, { html: true });
+    countTo($("stPing"), r.ping, v => `${Math.round(v)}<small>ms</small>`, { html: true });
+    $("stWhen").textContent = `Last test ${ago(r.t)}`;
+  }
+}
+async function pollSpeedTest() {
+  clearTimeout(stTimer);
+  const st = await getJ("/api/speedtest"); renderSpeedTest(st);
+  // fast while running; otherwise every 30 s so automatic tests show up too
+  stTimer = setTimeout(pollSpeedTest, st.phase in ST_WORDS ? 300 : 30000);
+}
+const startSpeedTest = async () => { $("stBtn").disabled = $("sthRun").disabled = true; await post("/api/speedtest"); pollSpeedTest(); };
+$("stBtn").onclick = startSpeedTest; $("sthRun").onclick = startSpeedTest;
+
+// ---- speed-test history (Network page) ----
+let sthDays = 30, stWasRunning = false;
+const speedHist = new LineChart($("cSpeedHist"), { series: [{ name: "Download", color: "--s1" }, { name: "Upload", color: "--s2" }],
+  fmt: v => `${fmtMbps(v)} Mbps`, points: true,
+  xfmt: t => new Date(t * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" }) });
+charts.speedh = speedHist;
+async function loadSpeedHistory() {
+  const h = await getJ(`/api/speedtest/history?days=${sthDays}`);
+  speedHist.setData(h.map(r => ({ t: r.t, v: [r.down, r.up] })));
+  const avg = k => h.length ? h.reduce((a, r) => a + r[k], 0) / h.length : null;
+  const best = h.length ? Math.max(...h.map(r => r.down)) : null, autoN = h.filter(r => r.auto).length;
+  const stat = (k, v, c) => `<div class="stat" style="min-width:110px"><div class="label">${c ? `<i style="--c:var(${c})"></i>` : ""}${k}</div><div class="v">${v}</div></div>`;
+  $("sthStats").innerHTML = h.length ? [stat("Avg download", mbpsHtml(avg("down")), "--s1"), stat("Avg upload", mbpsHtml(avg("up")), "--s2"),
+    stat("Avg ping", `${Math.round(avg("ping"))}<small style="font-size:12px;color:var(--ink-3)"> ms</small>`), stat("Best download", mbpsHtml(best))].join("")
+    : `<div class="empty" style="padding:6px 0;text-align:left">No speed tests in this period yet. Run one, or turn on automatic tests below.</div>`;
+  const last = h.at(-1), a = avg("down");
+  $("sthMeta").textContent = !h.length ? "–" : `${h.length} test${h.length > 1 ? "s" : ""}${autoN ? ` · ${autoN} automatic` : ""}` +
+    (h.length > 1 && a ? ` · latest ${Math.abs(Math.round((last.down / a - 1) * 100))}% ${last.down >= a ? "above" : "below"} average` : "");
+  seg("sthAuto", cfg.speedtest_auto ?? 0);
+}
+document.querySelectorAll("#sthRange button").forEach(b => b.onclick = () => { sthDays = +b.dataset.d;
+  document.querySelectorAll("#sthRange button").forEach(x => x.classList.toggle("on", x === b)); loadSpeedHistory(); });
+document.querySelectorAll("#sthAuto button").forEach(b => b.onclick = async () => { seg("sthAuto", +b.dataset.v); await saveCfg({ speedtest_auto: +b.dataset.v }); });
+
 // ================= history =================
 let histHours = 24;
 const hx = t => new Date(t * 1000).toLocaleString(undefined, histHours > 24 ? { month: "short", day: "numeric" } : { hour: "2-digit", minute: "2-digit" });
@@ -1351,6 +1912,7 @@ const hCharts = {
 Object.assign(charts, { ping: pingChart, ...Object.fromEntries(Object.entries(hCharts).map(([k, v]) => ["h" + k, v])) });
 let healthGauge = null;
 async function loadHistory() {
+  loadHeatmap();
   const [r, s] = await Promise.all([getJ(`/api/history/range?hours=${histHours}`), getJ(`/api/summary?hours=${histHours}`)]);
   const ix = Object.fromEntries(r.cols.map((c, i) => [c, i]));
   const col = (row, c) => row[ix[c]];
@@ -1379,6 +1941,52 @@ async function loadHistory() {
   $("sumEvents").innerHTML = s.events.map(e => `<div class="li"><span class="chip" style="--c:var(${e.kind === "alert" ? "--warn" : "--good"})">${e.kind}</span>
     <span class="grow">${esc(e.text)}</span><span class="t">${when(e.t)}</span></div>`).join("") || `<div class="empty">No alerts. All quiet.</div>`;
 }
+// ---- activity heatmap: average load per day × hour ----
+let heatMetric = "cpu", heatKey = "";
+const heatLevel = v => v == null ? "" : v >= 75 ? "l4" : v >= 50 ? "l3" : v >= 25 ? "l2" : v >= 5 ? "l1" : "";
+async function loadHeatmap() {
+  const days = histHours > 168 ? 30 : 7;
+  const r = await getJ(`/api/heatmap?days=${days}`);
+  const m = heatMetric, by = {};
+  for (const c of r.cells) by[`${c.d} ${c.h}`] = c;
+  const dayKeys = [], today = new Date();
+  for (let i = days - 1; i >= 0; i--) { const d = new Date(today); d.setDate(d.getDate() - i);
+    dayKeys.push([`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`, d]); }
+  const nowH = today.getHours(), name = m === "cpu" ? "CPU" : "memory";
+  let html = "";
+  dayKeys.forEach(([k, d], y) => {
+    const lbl = days > 7 ? d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) : d.toLocaleDateString(undefined, { weekday: "short", day: "numeric" });
+    html += `<div class="dl">${esc(lbl)}</div>`;
+    for (let h = 0; h < 24; h++) { const c = by[`${k} ${h}`], v = c?.[m];
+      const tip = c ? `${lbl} · ${String(h).padStart(2, "0")}:00 — ${Math.round(v)}% ${name} average (${c.mins} min recorded)` : `${lbl} · ${String(h).padStart(2, "0")}:00 — no data`;
+      html += `<div class="cell ${heatLevel(v)}${y === days - 1 && h === nowH ? " now" : ""}" style="--x:${h};--y:${y}" title="${esc(tip)}"></div>`; }
+  });
+  html += `<div></div>` + Array.from({ length: 24 }, (_, h) => `<div class="hl">${h % 3 === 0 ? String(h).padStart(2, "0") : ""}</div>`).join("");
+  const el = $("heat"), key = `${days}|${m}`;
+  el.innerHTML = html;
+  // animate the grid in only when it's new (first load, or range/metric changed), not on the 60 s refresh
+  if (key !== heatKey && !REDUCED) { el.classList.remove("anim"); el.offsetWidth; el.classList.add("anim"); heatKey = key; }
+  else el.classList.remove("anim");
+
+  const cells = r.cells.filter(c => c[m] != null), mins = cells.reduce((a, c) => a + c.mins, 0);
+  const avg = mins ? cells.reduce((a, c) => a + c[m] * c.mins, 0) / mins : null;
+  countTo($("heatBig"), avg, v => `${Math.round(v)}%<small>avg ${name}</small>`, { html: true });
+  $("heatMeta").textContent = `${days} days · ${name} average per hour`;
+  // insight: busiest hour of the day vs the quietest, from hours with enough data
+  const perHour = Array.from({ length: 24 }, (_, h) => { const cs = cells.filter(c => c.h === h && c.mins >= 5);
+    const n = cs.reduce((a, c) => a + c.mins, 0); return n ? cs.reduce((a, c) => a + c[m] * c.mins, 0) / n : null; });
+  const known = perHour.map((v, h) => [v, h]).filter(([v]) => v != null);
+  const ins = $("heatInsight");
+  if (known.length >= 3) {
+    const [hiV, hiH] = known.reduce((a, b) => b[0] > a[0] ? b : a), [loV, loH] = known.reduce((a, b) => b[0] < a[0] ? b : a);
+    const hh = h => `${String(h).padStart(2, "0")}:00`;
+    $("heatInsB").textContent = `Busiest around ${hh(hiH)} · ${Math.round(hiV)}% ${name}`;
+    $("heatInsS").textContent = `Quietest around ${hh(loH)} at ${Math.round(loV)}%. Schedule heavy jobs then.`;
+    ins.hidden = false;
+  } else ins.hidden = true;
+}
+document.querySelectorAll("#heatSeg button").forEach(b => b.onclick = () => { heatMetric = b.dataset.m;
+  document.querySelectorAll("#heatSeg button").forEach(x => x.classList.toggle("on", x === b)); loadHeatmap(); });
 document.querySelectorAll("#rangeSeg button").forEach(b => b.onclick = () => { histHours = +b.dataset.h;
   document.querySelectorAll("#rangeSeg button").forEach(x => x.classList.toggle("on", x === b)); loadHistory(); });
 
@@ -1544,7 +2152,7 @@ $("remEnabled").onchange = e => saveCfg({ remote: { enabled: e.target.checked } 
 $("remNew").onclick = () => { if (confirm("Make a new link? Phones and PCs using the old link will lose access.")) saveCfg({ remote: { new_token: true } }); };
 
 // page loaders + light polling for the page on screen
-const PAGE_LOAD = { network: loadNetwork, history: loadHistory, startup: () => loadStartup(false),
+const PAGE_LOAD = { network: () => { loadSpeedHistory().catch(() => {}); return loadNetwork(); }, history: loadHistory, startup: () => loadStartup(false),
   tools: () => { loadCleanup(); loadPlans(); pollStress(); pollLarge(); }, pcs: loadPeers, settings: loadSettings };
 const PAGE_POLL = { network: [loadNetwork, 5000], history: [loadHistory, 60000], pcs: [loadPeers, 5000], settings: [loadSettings, 15000] };
 let pollTimer = null, curPage = "overview";
@@ -1558,7 +2166,7 @@ function onPage(page) {
 (async () => {
   if (MINI) { document.body.classList.add("mini"); await loadCfg().catch(() => {}); return connect(); }
   info = await (await fetch("/api/info")).json();
-  if (info.remote) document.body.classList.add("remote");
+  if (info.remote) { document.body.classList.add("remote"); moveNavInd(true); }
   await loadCfg().catch(() => {});
   $("ver").textContent = `v${info.version} · ${info.hostname}`;
   $("hostLine").textContent = `${info.cpu} · ${fmtBytes(info.ram_total, 0)} RAM · live, every second`;
@@ -1570,8 +2178,8 @@ function onPage(page) {
   const hist = await (await fetch("/api/history")).json();
   hist.forEach(render);
   connect();
-  if (!info.remote) { renderSteps({}); pollBench(); loadBenchHistory(); }
-  if (location.hash) go(location.hash.slice(1));
+  if (!info.remote) { renderSteps({}); pollBench(); loadBenchHistory(); pollSpeedTest(); }
+  go(location.hash.slice(1) || "overview");
 })();
 </script>
 </body>
