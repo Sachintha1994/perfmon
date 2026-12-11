@@ -25,6 +25,7 @@
   --seq-lo: #2a1a12; --seq-hi: #ff6b2c;
   --shadow: 0 1px 0 rgba(255,255,255,.03) inset;
   --track: rgba(255,255,255,.08);
+  --lift-shadow: rgba(0,0,0,.35);
   --mono: "Geist Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
   --sans: "Geist", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
 }
@@ -41,6 +42,7 @@
   --seq-lo: #fbe3d6; --seq-hi: #f25a17;
   --shadow: 0 1px 2px rgba(20,20,20,.04);
   --track: rgba(20,20,20,.08);
+  --lift-shadow: rgba(20,20,20,.08);
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -139,10 +141,12 @@ main { height: calc(100vh - 24px); margin: 12px 12px 12px 0; overflow-y: auto; p
   transition: opacity .3s; }
 .card:hover { border-color: var(--line-2); }
 .card:hover::after { opacity: 1; }
-.gauge-card:hover { transform: translateY(-3px); box-shadow: var(--shadow), 0 14px 34px rgba(0,0,0,.35); }
+/* lift only top-level gauge cards; gauges nested inside another card (History health score,
+   Overview thermal status, Hardware) stay put */
+.card.gauge-card:hover { transform: translateY(-3px); box-shadow: var(--shadow), 0 14px 34px var(--lift-shadow); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
-  .gauge-card:hover { transform: none; }
+  .card.gauge-card:hover { transform: none; }
 }
 .card-h { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
 .card-h h3 { margin: 0; font-family: var(--mono); font-size: 10.5px; font-weight: 500; text-transform: uppercase;

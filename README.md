@@ -221,6 +221,8 @@ perfmon/
 
 ## Changelog
 
+**1.5.1** — Fix: hovering a gauge that sits inside another card (History health score, Overview thermal status, Hardware) no longer lifts it as a square box with a hard shadow.
+
 **1.5.0** — New look and new features. Graphite-and-orange redesign with the Geist typeface, animated cards, count-up numbers, gauge sweeps, chart draw-in and sliding tab indicators. New: a "What's slowing my PC?" card that names the biggest cause and can end the app, live download/upload tiles in Mbps, an internet speed test (Cloudflare) with saved history and optional automatic tests, an activity-by-hour heatmap on the History page, and a reorganized Thermals page with a sensor sheet grouped by hardware.
 
 **1.4.0** — Security. In-app updates are now verified with an Ed25519 signature from a key kept offline, so a compromised GitHub account can't push an installer that PerfMon would run; unsigned updates are refused. The local dashboard now requires a per-launch secret that only PerfMon's own window gets, so other users or programs on the same PC can't read its data or end apps, clean files or change settings through it.
