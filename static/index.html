@@ -1823,7 +1823,7 @@ $("slowEnd").onclick = async () => { const p = slowProc; if (!p) return;
 
 // ================= internet speed =================
 // live: bits per second from the sampler's byte rates; test: Cloudflare speed test run by the server
-const fmtMbps = m => m == null ? "–" : m >= 100 ? m.toFixed(0) : m >= 10 ? m.toFixed(1) : m >= 1 ? m.toFixed(2) : m.toFixed(3);
+const fmtMbps = m => m == null ? "–" : m === 0 ? "0" : m >= 100 ? m.toFixed(0) : m >= 10 ? m.toFixed(1) : m >= 1 ? m.toFixed(2) : m.toFixed(3);
 const mbpsHtml = m => `${fmtMbps(m)}<small>Mbps</small>`;
 function spark(svg, vals) {
   const W = 200, H = 38, n = vals.length; if (!n) return;
