@@ -32,7 +32,7 @@ import psutil
 import features
 
 APP_NAME = "PerfMon"
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.5.0"
 HOST, PORT = "127.0.0.1", 8765
 INTERVAL = 1.0          # seconds between samples
 HISTORY = 300           # samples kept for the graphs (5 minutes)
@@ -1233,7 +1233,7 @@ def toggle_overlay():
         return
     overlay_window = webview.create_window(
         "PerfMon mini", app_url("mini"), width=250, height=176, resizable=False, frameless=True,
-        easy_drag=True, on_top=True, background_color="#0a0e1a",
+        easy_drag=True, on_top=True, background_color="#070707",
         x=max(0, _screen_w() - 270), y=40)
 
     def gone():
@@ -1343,7 +1343,7 @@ def main():
             # open maximized: always fits the screen, whatever the display scaling
             main_window = webview.create_window(f"{APP_NAME} — Performance Monitor", url,
                                                 width=1440, height=900, min_size=(980, 600), maximized=True,
-                                                hidden=minimized, background_color="#0a0e1a")
+                                                hidden=minimized, background_color="#070707")
 
             def on_closing():
                 # keep running in the tray (alerts keep working) unless the user chose otherwise
