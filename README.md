@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshot.png" alt="PerfMon overview dashboard" width="900">
+  <img src="docs/screenshot.png" alt="PerfMon overview: what is slowing the PC, CPU, memory, drive and battery gauges, live download and upload in Mbps, internet speed test, CPU usage bars and per-core load" width="900">
 </p>
 
 ## Features
@@ -44,10 +44,10 @@
 <table>
   <tr>
     <td><img src="docs/hardware.png" alt="Hardware page: GPU load and memory, live power draw chart, battery health, CPU throttling status, fans and voltages"><br><sub><b>Hardware</b> · GPU, power draw, battery health, throttling</sub></td>
-    <td><img src="docs/history.png" alt="History page: health score with tips, 24-hour summary, CPU and memory chart, temperature and battery charts"><br><sub><b>History</b> · health score, summary and long-term charts</sub></td>
+    <td><img src="docs/history.png" alt="History page: health score with tips, 24-hour summary, activity-by-hour heatmap, CPU and memory chart"><br><sub><b>History</b> · health score, activity heatmap, long-term charts</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/network.png" alt="Network page: Wi-Fi signal and details, ping chart to the router and internet, apps using the internet, per-app I/O"><br><sub><b>Network</b> · Wi-Fi, ping, packet loss, apps online</sub></td>
+    <td><img src="docs/network.png" alt="Network page: Wi-Fi signal and details, ping chart to the router and internet, speed test history with automatic tests, apps using the internet"><br><sub><b>Network</b> · Wi-Fi, ping, speed test history, apps online</sub></td>
     <td><img src="docs/tools.png" alt="Tools page: cleanup with sizes per category, power plan switcher, export buttons and the stress test"><br><sub><b>Tools</b> · cleanup, power plans, stress test, export</sub></td>
   </tr>
 </table>
@@ -90,7 +90,7 @@ The update check is a single anonymous request to the public GitHub API (`api.gi
 ## Temperature monitoring
 
 <p align="center">
-  <img src="docs/thermals.png" alt="PerfMon Thermals page: CPU, SSD and hottest-core gauges, 5-minute temperature history, per-core temperatures and all sensors" width="900">
+  <img src="docs/thermals.png" alt="PerfMon Thermals page: thermal status verdict, CPU, SSD and hottest-core gauges, 5-minute temperature history, per-core temperature tiles and a sensor sheet grouped by hardware" width="900">
 </p>
 
 Windows doesn't provide a standard way for normal (non-admin) apps to read CPU temperature — reading it needs a low-level hardware driver. PerfMon therefore reads temperatures from the free, open-source [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) running in the background, while PerfMon itself stays an ordinary non-admin app.
