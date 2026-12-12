@@ -365,6 +365,7 @@ class Sampler(threading.Thread):
         self._last_t = time.monotonic()
         self.thermals = Thermals()
         self._gpu_procs = features.GpuProcs()
+        self._app_net = features.AppNet()
         psutil.cpu_percent(percpu=True)  # prime
 
     # ---- helpers ---------------------------------------------------------- #
@@ -380,6 +381,7 @@ class Sampler(threading.Thread):
             self._conns = features.app_connections()
         conns = getattr(self, "_conns", {})
         gpu = self._gpu_procs.read()
+        net = self._app_net.read()
         for p in psutil.process_iter(["name", "memory_info", "io_counters"]):
             try:
                 proc = self._procs.get(p.pid, p)
@@ -398,14 +400,17 @@ class Sampler(threading.Thread):
                               "cpu": round(cpu / ncpu, 1),
                               "mem": mi.rss if mi else 0,
                               "io_r": rate[0] if rate else 0, "io_w": rate[1] if rate else 0,
-                              "conns": conns.get(p.pid, 0), "gpu": round(gpu.get(p.pid, 0.0), 1)})
+                              "conns": conns.get(p.pid, 0), "gpu": round(gpu.get(p.pid, 0.0), 1),
+                              "net_rx": net.get(p.pid, (0, 0))[0], "net_tx": net.get(p.pid, (0, 0))[1]})
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 continue
         self._procs, self._io = seen, io_now
         by_cpu = sorted(items, key=lambda i: i["cpu"], reverse=True)[:n]
         by_mem = sorted(items, key=lambda i: i["mem"], reverse=True)[:n]
         by_io = sorted(items, key=lambda i: i["io_r"] + i["io_w"], reverse=True)[:n]
-        by_net = sorted((i for i in items if i["conns"]), key=lambda i: i["conns"], reverse=True)[:n]
+        # with per-app speeds (admin), busiest first; otherwise by number of open connections
+        by_net = sorted((i for i in items if i["conns"] or i["net_rx"] or i["net_tx"]),
+                        key=lambda i: (i["net_rx"] + i["net_tx"], i["conns"]), reverse=True)[:n]
         by_gpu = sorted((i for i in items if i["gpu"] > 0), key=lambda i: i["gpu"], reverse=True)[:n]
         # icons only for the ~60 processes actually shown; exe path looked up once per pid
         icons = getattr(self, "_icons", {})
@@ -492,11 +497,11 @@ class Sampler(threading.Thread):
         if tick % 2 == 0 or self.latest is None:
             by_cpu, by_mem, count, by_io, by_net, by_gpu = self._top_processes()
             snap.update(procs_cpu=by_cpu, procs_mem=by_mem, proc_count=count, procs_io=by_io,
-                        procs_net=by_net, procs_gpu=by_gpu, gpu_procs_ok=self._gpu_procs.ok,
+                        procs_net=by_net, procs_gpu=by_gpu, gpu_procs_ok=self._gpu_procs.ok, app_net_ok=self._app_net.ok,
                         partitions=self._partitions(), gpu=self._gpu())
         else:
             for k in ("procs_cpu", "procs_mem", "proc_count", "procs_io", "procs_net", "procs_gpu",
-                      "gpu_procs_ok", "partitions", "gpu"):
+                      "gpu_procs_ok", "app_net_ok", "partitions", "gpu"):
                 snap[k] = self.latest.get(k)
         snap["temps"] = self.thermals.read(snap.get("gpu"))
         snap["throttle"] = self.throttle.check(snap)

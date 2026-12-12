@@ -188,3 +188,17 @@ def test_history_migrates_old_db_and_stores_battery(settings, tmp_path):
                temps={"cpu": 60, "battery_hw": {"full": 45000, "design": 50000, "wear": 10}}))
     rep = h.battery_report(24)
     assert rep["capacity"][0]["full"] == 45000 and rep["sessions"] == []
+
+
+def test_net_rates_per_app():
+    a, b, c = ("c1",), ("c2",), ("c3",)
+    prev = {(10, a): (1000, 500), (10, b): (0, 0), (20, c): (5000, 5000)}
+    now = {(10, a): (3000, 1500), (10, b): (1000, 0), (20, c): (4000, 5000),  # counter dropped: ignored
+           (30, ("new",)): (999, 999)}                                       # first sight: baseline only
+    assert features.net_rates(prev, now, 2.0) == {10: (1500.0, 500.0)}
+
+
+def test_app_net_off_without_admin():
+    n = features.AppNet()
+    n.ok = False
+    assert n.read() == {}
