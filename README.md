@@ -230,6 +230,8 @@ perfmon/
 
 ## Changelog
 
+**1.5.2** — New: GPU usage per app (Processes → By GPU), a battery report on the History page (time on battery, drain per hour, how long a full charge lasts, capacity over time), and network speed per app when PerfMon runs as administrator. Wi-Fi details and the router ping now work on Windows in any language. The benchmark's disk read now measures the disk, not the file cache. Security: data from other PCs (Other PCs page) is now checked and escaped. Faster first load. Now MIT-licensed, with tests and automatic builds on GitHub Actions.
+
 **1.5.1** — Fix: hovering a gauge that sits inside another card (History health score, Overview thermal status, Hardware) no longer lifts it as a square box with a hard shadow.
 
 **1.5.0** — New look and new features. Graphite-and-orange redesign with the Geist typeface, animated cards, count-up numbers, gauge sweeps, chart draw-in and sliding tab indicators. New: a "What's slowing my PC?" card that names the biggest cause and can end the app, live download/upload tiles in Mbps, an internet speed test (Cloudflare) with saved history and optional automatic tests, an activity-by-hour heatmap on the History page, and a reorganized Thermals page with a sensor sheet grouped by hardware.
