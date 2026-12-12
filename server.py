@@ -1292,8 +1292,13 @@ def notify(title, text):
                      env={**os.environ, "PM_T": title, "PM_B": text}, creationflags=_NO_WINDOW)
 
 
+window_hidden = False  # main window is hidden in the tray
+
+
 def show_main():
+    global window_hidden
     if main_window is not None:
+        window_hidden = False
         main_window.show()
         main_window.restore()
     else:
@@ -1435,6 +1440,8 @@ def main():
             import webview
             minimized = "--minimized" in sys.argv
             # open maximized: always fits the screen, whatever the display scaling
+            global window_hidden
+            window_hidden = minimized
             main_window = webview.create_window(f"{APP_NAME} — Performance Monitor", url,
                                                 width=1440, height=900, min_size=(980, 600), maximized=True,
                                                 hidden=minimized, background_color="#070707")
@@ -1444,11 +1451,16 @@ def main():
                     return None  # quit_app() is closing us: let the window go
                 # keep running in the tray (alerts keep working) unless the user chose otherwise.
                 # A second close request within a few seconds (e.g. Task Manager's End task, which
-                # asks again when the window doesn't go away) means "really quit".
+                # asks again when the window doesn't go away) means "really quit". So does a close
+                # request while the window is already hidden in the tray: only Task Manager or
+                # Windows itself can send one then, never the user's own click on the X.
+                global window_hidden
                 now = time.monotonic()
                 again = now - getattr(on_closing, "last", -99.0) < 5
                 on_closing.last = now
-                if tray is not None and settings.get("close_to_tray") and not again:
+                if tray is not None and settings.get("close_to_tray") and not again \
+                        and not window_hidden:
+                    window_hidden = True
                     # hide from another thread: hiding inside the close event re-enters the GUI loop
                     threading.Thread(target=main_window.hide, daemon=True).start()
                     if not getattr(on_closing, "told", False):
