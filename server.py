@@ -364,6 +364,7 @@ class Sampler(threading.Thread):
         self._last_net = psutil.net_io_counters()
         self._last_t = time.monotonic()
         self.thermals = Thermals()
+        self._gpu_procs = features.GpuProcs()
         psutil.cpu_percent(percpu=True)  # prime
 
     # ---- helpers ---------------------------------------------------------- #
@@ -378,6 +379,7 @@ class Sampler(threading.Thread):
         if self._conn_tick % 3 == 1:  # every ~6 s: open connections per app
             self._conns = features.app_connections()
         conns = getattr(self, "_conns", {})
+        gpu = self._gpu_procs.read()
         for p in psutil.process_iter(["name", "memory_info", "io_counters"]):
             try:
                 proc = self._procs.get(p.pid, p)
@@ -396,7 +398,7 @@ class Sampler(threading.Thread):
                               "cpu": round(cpu / ncpu, 1),
                               "mem": mi.rss if mi else 0,
                               "io_r": rate[0] if rate else 0, "io_w": rate[1] if rate else 0,
-                              "conns": conns.get(p.pid, 0)})
+                              "conns": conns.get(p.pid, 0), "gpu": round(gpu.get(p.pid, 0.0), 1)})
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 continue
         self._procs, self._io = seen, io_now
@@ -404,17 +406,18 @@ class Sampler(threading.Thread):
         by_mem = sorted(items, key=lambda i: i["mem"], reverse=True)[:n]
         by_io = sorted(items, key=lambda i: i["io_r"] + i["io_w"], reverse=True)[:n]
         by_net = sorted((i for i in items if i["conns"]), key=lambda i: i["conns"], reverse=True)[:n]
+        by_gpu = sorted((i for i in items if i["gpu"] > 0), key=lambda i: i["gpu"], reverse=True)[:n]
         # icons only for the ~60 processes actually shown; exe path looked up once per pid
         icons = getattr(self, "_icons", {})
         self._icons = {pid: k for pid, k in icons.items() if pid in seen}
-        for it in {id(i): i for lst in (by_cpu, by_mem, by_io, by_net) for i in lst}.values():
+        for it in {id(i): i for lst in (by_cpu, by_mem, by_io, by_net, by_gpu) for i in lst}.values():
             if it["pid"] not in self._icons:
                 try:
                     self._icons[it["pid"]] = features.Icons.key(psutil.Process(it["pid"]).exe())
                 except (psutil.Error, OSError):
                     self._icons[it["pid"]] = None
             it["icon"] = self._icons[it["pid"]]
-        return by_cpu, by_mem, len(items), by_io, by_net
+        return by_cpu, by_mem, len(items), by_io, by_net, by_gpu
 
     def _gpu(self):
         if not self._nvidia:
@@ -487,11 +490,13 @@ class Sampler(threading.Thread):
         }
         # heavier stuff every 2nd tick
         if tick % 2 == 0 or self.latest is None:
-            by_cpu, by_mem, count, by_io, by_net = self._top_processes()
+            by_cpu, by_mem, count, by_io, by_net, by_gpu = self._top_processes()
             snap.update(procs_cpu=by_cpu, procs_mem=by_mem, proc_count=count, procs_io=by_io,
-                        procs_net=by_net, partitions=self._partitions(), gpu=self._gpu())
+                        procs_net=by_net, procs_gpu=by_gpu, gpu_procs_ok=self._gpu_procs.ok,
+                        partitions=self._partitions(), gpu=self._gpu())
         else:
-            for k in ("procs_cpu", "procs_mem", "proc_count", "procs_io", "procs_net", "partitions", "gpu"):
+            for k in ("procs_cpu", "procs_mem", "proc_count", "procs_io", "procs_net", "procs_gpu",
+                      "gpu_procs_ok", "partitions", "gpu"):
                 snap[k] = self.latest.get(k)
         snap["temps"] = self.thermals.read(snap.get("gpu"))
         snap["throttle"] = self.throttle.check(snap)
@@ -872,7 +877,7 @@ def current_health():
     return features.health_score(store.summary(24), latest_snap(), features._EV_CACHE["data"])
 
 
-_HEAVY_KEYS = frozenset(("procs_cpu", "procs_mem", "procs_io", "procs_net", "alerts"))
+_HEAVY_KEYS = frozenset(("procs_cpu", "procs_mem", "procs_io", "procs_net", "procs_gpu", "alerts"))
 
 
 def _qnum(q, key, default, cast=float):
@@ -947,7 +952,7 @@ class Handler(BaseHTTPRequestHandler):
             if not features.token_ok(token, settings.get("remote", "token")):
                 return self.send_error(403, "Open the link shown in PerfMon's Settings on the other PC.")
             if path not in ("/", "/index.html", "/stream", "/api/info", "/api/history", "/api/peer",
-                            "/api/summary", "/api/heatmap", "/api/settings") and not path.startswith(("/api/icon/", "/fonts/")):
+                            "/api/summary", "/api/heatmap", "/api/settings", "/api/battery") and not path.startswith(("/api/icon/", "/fonts/")):
                 return self.send_error(403)
         if path in ("/", "/index.html"):
             body = (STATIC / "index.html").read_bytes()
@@ -1002,6 +1007,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/summary":
             hours = _qnum(q, "hours", 24)
             self._json({**store.summary(max(1, min(hours, 24 * 30))), "health": current_health()})
+        elif path == "/api/battery":
+            self._json(store.battery_report(max(1, min(_qnum(q, "hours", 168), 24 * 30))))
         elif path == "/api/alerts":
             self._json(list(alerts.recent))
         elif path == "/api/network":

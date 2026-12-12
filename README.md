@@ -25,11 +25,11 @@
 - **Live graphs (last 5 minutes)** — CPU usage (with average, peak and clock speed), RAM and page file, disk read/write, and network download/upload. Hover any graph for exact values at that moment.
 - **Per-core load** — a fill bar for every logical processor.
 - **Temperatures** — CPU package, every P-/E-core, SSD (with its warning/critical limits) and GPU, with a live chart, peak values, a Thermals page listing every sensor, and Normal / Warm / Hot / Critical status. Works out of the box with the installer ([details](#temperature-monitoring)).
-- **Processes** — the top 15 apps by CPU, memory, disk & network I/O or open connections, with a name filter and **End task**.
+- **Processes** — the top 15 apps by CPU, memory, **GPU**, disk & network I/O or open connections, with a name filter and **End task**.
 - **Hardware** — GPU load, clocks, memory, temperature and power for Intel, AMD and NVIDIA; live power draw (CPU package, whole platform, graphics, battery); battery health (capacity left vs. new, wear); **CPU throttling detection**; fan speeds and voltages where the PC reports them.
 - **Storage** — used / free space for every drive, plus **drive health**: life left, temperature, power-on hours, data written, spare blocks, with a Good / Fair / Critical rating.
 - **Network** — Wi-Fi signal, speed, band and security; ping, packet loss and jitter to your router and the internet; which apps are online.
-- **History** — every 10 seconds saved to a local database (1 / 7 / 30 days): CPU, memory, temperatures, battery and power charts for the last hour, day, week or month, a **health score** with plain-language tips, the hungriest apps and minutes spent throttling or maxed out.
+- **History** — every 10 seconds saved to a local database (1 / 7 / 30 days): CPU, memory, temperatures, battery and power charts for the last hour, day, week or month, a **health score** with plain-language tips, a **battery report** (time on battery, drain per hour, how long a full charge lasts, capacity over time), the hungriest apps and minutes spent throttling or maxed out.
 - **Alerts** — Windows notifications when the CPU is too hot, maxed out, memory is full, a drive is almost full, the battery is low, the CPU throttles or a drive's health turns critical. Limits are adjustable.
 - **Startup & events** — startup apps with on/off switches (like Task Manager), boot-to-sign-in time, blue screens and unexpected shutdowns, and apps that crashed or froze in the last 30 days.
 - **Tools** — cleanup (temp files, crash dumps, thumbnail cache, Recycle Bin), large-file finder, power-plan switcher, CPU **stress test** with a cooling verdict, CSV export of history and a printable **system report**.

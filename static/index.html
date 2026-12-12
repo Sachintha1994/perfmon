@@ -604,12 +604,12 @@ body.mini #miniView { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; p
     <div class="page-head"><div><h1>Processes</h1><p id="procMeta">–</p></div></div>
     <div class="card">
       <div class="toolbar">
-        <div class="seg" id="procSeg"><button class="on" data-sort="cpu">By CPU</button><button data-sort="mem">By memory</button><button data-sort="io">By disk &amp; network I/O</button><button data-sort="net">Online</button></div>
+        <div class="seg" id="procSeg"><button class="on" data-sort="cpu">By CPU</button><button data-sort="mem">By memory</button><button data-sort="io">By disk &amp; network I/O</button><button data-sort="net">Online</button><button data-sort="gpu">By GPU</button></div>
         <input type="search" id="procSearch" placeholder="Filter by name…">
       </div>
-      <table><thead><tr><th>Name</th><th class="n">PID</th><th class="n">CPU</th><th class="n">Memory</th><th class="n">I/O</th><th class="n">Connections</th><th class="act"></th></tr></thead>
+      <table><thead><tr><th>Name</th><th class="n">PID</th><th class="n">CPU</th><th class="n">Memory</th><th class="n">GPU</th><th class="n">I/O</th><th class="n">Connections</th><th class="act"></th></tr></thead>
         <tbody id="procs"></tbody></table>
-      <p class="note">I/O is the disk and network data each app reads and writes per second; Windows reports the two together per app. Connections counts the app's open internet connections.</p>
+      <p class="note">I/O is the disk and network data each app reads and writes per second; Windows reports the two together per app. Connections counts the app's open internet connections. GPU is the app's busiest graphics engine (3D, video, copy…), like Task Manager.</p>
     </div>
   </section>
 
@@ -799,6 +799,12 @@ body.mini #miniView { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; p
         <div class="chart tall" id="cHCpu"></div></div>
       <div class="card c6"><div class="card-h"><h3>Temperatures</h3><span class="muted">peak per interval</span></div><div class="chart" id="cHTemp"></div></div>
       <div class="card c6"><div class="card-h"><h3>Battery &amp; power</h3><span class="muted">charge % · CPU watts</span></div><div class="chart" id="cHBat"></div></div>
+      <div class="card c12" id="batReportCard" hidden><div class="card-h"><h3>Battery report</h3><span class="muted" id="batRepMeta"></span></div>
+        <div class="stats" id="batRepStats"></div>
+        <div class="grid" style="margin-top:14px">
+          <div class="c6"><div class="label muted" style="margin-bottom:6px">Recent times on battery</div><div class="list" id="batSessions"></div></div>
+          <div class="c6"><div class="label muted" style="margin-bottom:6px">Battery capacity over time</div><div class="chart" id="cBatCap"></div></div>
+        </div></div>
       <div class="card c6"><div class="card-h"><h3>Hungriest apps</h3><span class="muted">average CPU over the period</span></div><div class="list" id="sumApps"></div></div>
       <div class="card c6"><div class="card-h"><h3>Alerts &amp; activity</h3><span class="muted" id="sumEvMeta"></span></div><div class="list" id="sumEvents"></div></div>
     </div>
@@ -1570,20 +1576,21 @@ $("sensSearch").oninput = e => { sensQuery = e.target.value; if (last?.temps) re
 
 function renderProcs() {
   if (!last) return;
-  let list = ({ cpu: last.procs_cpu, mem: last.procs_mem, io: last.procs_io, net: last.procs_net })[procSort] || [];
+  let list = ({ cpu: last.procs_cpu, mem: last.procs_mem, io: last.procs_io, net: last.procs_net, gpu: last.procs_gpu })[procSort] || [];
   if (procFilter) list = list.filter(p => p.name.toLowerCase().includes(procFilter));
   const maxMem = Math.max(1, ...(last.procs_mem || []).map(p => p.mem));
   const io = p => (p.io_r || 0) + (p.io_w || 0);
   $("procs").innerHTML = list.map(p => `<tr><td><div class="pname">${avatar(p.name, p.icon)}${esc(cleanName(p.name))}</div></td><td class="n muted">${p.pid}</td>
     <td class="n"><div class="bar-cell"><div class="b"><i style="width:${Math.min(100, p.cpu)}%;background:var(--s1)"></i></div><span>${p.cpu.toFixed(1)}%</span></div></td>
     <td class="n"><div class="bar-cell"><div class="b"><i style="width:${p.mem / maxMem * 100}%;background:var(--s3)"></i></div><span>${fmtBytes(p.mem)}</span></div></td>
+    <td class="n">${p.gpu ? `<div class="bar-cell"><div class="b"><i style="width:${Math.min(100, p.gpu)}%;background:var(--s2)"></i></div><span>${p.gpu.toFixed(1)}%</span></div>` : `<span class="muted">–</span>`}</td>
     <td class="n muted" title="read ${fmtRate(p.io_r || 0)} · write ${fmtRate(p.io_w || 0)}">${io(p) ? fmtRate(io(p)) : "–"}</td>
     <td class="n muted">${p.conns || "–"}</td>
     <td class="n act">${p.pid <= 4 ? "" : `<button class="small danger" onclick="endTask(${p.pid}, '${esc(cleanName(p.name)).replace(/'/g, "\\'")}')">End task</button>`}</td></tr>`).join("")
-    || `<tr><td colspan="7" class="empty">No matching processes in the top 15</td></tr>`;
+    || `<tr><td colspan="8" class="empty">${procSort === "gpu" ? (last.gpu_procs_ok === false ? "GPU usage per app isn't available on this PC (needs Windows 10 1709+ and a WDDM 2 graphics driver)" : "No app is using the GPU right now") : "No matching processes in the top 15"}</td></tr>`;
   $("navProcs").textContent = last.proc_count ?? "";
   $("procMeta").textContent = `${last.proc_count ?? "–"} processes running · showing the top 15 ` +
-    ({ cpu: "by CPU", mem: "by memory", io: "by disk & network I/O", net: "with open internet connections" })[procSort];
+    ({ cpu: "by CPU", mem: "by memory", io: "by disk & network I/O", net: "with open internet connections", gpu: "by GPU" })[procSort];
 }
 document.querySelectorAll("#procSeg button").forEach(b => b.onclick = () => { procSort = b.dataset.sort;
   document.querySelectorAll("#procSeg button").forEach(x => x.classList.toggle("on", x === b)); renderProcs(); });
@@ -1913,10 +1920,30 @@ const hCharts = {
   temp: new LineChart($("cHTemp"), { series: [{ name: "CPU", color: "--s1" }, { name: "SSD", color: "--s2" }, { name: "GPU", color: "--s3" }], max: 100, fmt: v => `${Math.round(cT(v))}°`, xfmt: hx }),
   bat: new LineChart($("cHBat"), { series: [{ name: "Battery", color: "--s3" }, { name: "CPU power (W)", color: "--s2" }], max: 100, fmt: v => v.toFixed(0), xfmt: hx }),
 };
+hCharts.cap = new LineChart($("cBatCap"), { series: [{ name: "Capacity left", color: "--s3" }], max: 100, fmt: pct,
+  xfmt: t => new Date(t * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" }) });
+async function loadBatteryReport() {
+  const b = await getJ(`/api/battery?hours=${Math.max(histHours, 24)}`);
+  const has = b.sessions.length || b.capacity.length;
+  $("batReportCard").hidden = !has && !last?.battery;
+  if ($("batReportCard").hidden) return;
+  const st = (k, v, sub = "") => `<div class="stat"><div class="label">${k}</div><div class="v">${v}</div>${sub ? `<div class="muted" style="font-size:12px">${sub}</div>` : ""}</div>`;
+  const h = b.on_battery_secs / 3600;
+  $("batRepMeta").textContent = `last ${Math.max(histHours, 24) >= 48 ? Math.round(Math.max(histHours, 24) / 24) + " days" : "24 hours"}`;
+  $("batRepStats").innerHTML = st("Time on battery", b.on_battery_secs ? fmtDur(b.on_battery_secs) : "–")
+    + st("Drain", b.per_hour ? `${b.per_hour.toFixed(1)}%/h` : "–", "average while unplugged")
+    + st("Full charge lasts", b.full_runtime_h ? `~${b.full_runtime_h.toFixed(1)} h` : "–", "at that drain")
+    + st("Power while unplugged", b.watts ? `${b.watts.toFixed(1)} W` : "–");
+  $("batSessions").innerHTML = b.sessions.slice(0, 8).map(x => `<div class="li"><span class="grow">${new Date(x.start * 1000).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })} · ${fmtDur(x.secs)}</span>
+    <span class="muted">${Math.round(x.from)}% → ${Math.round(x.to)}%</span><b style="margin-left:10px">${x.per_hour.toFixed(1)}%/h</b></div>`).join("")
+    || `<div class="empty">${h ? "" : "No time on battery recorded yet"}</div>`;
+  hCharts.cap.setData(b.capacity.filter(c => c.full && c.design).map(c => ({ t: new Date(c.day + "T12:00").getTime() / 1000, v: [c.full / c.design * 100] })));
+}
 Object.assign(charts, { ping: pingChart, ...Object.fromEntries(Object.entries(hCharts).map(([k, v]) => ["h" + k, v])) });
 let healthGauge = null;
 async function loadHistory() {
   loadHeatmap();
+  loadBatteryReport().catch(() => {});
   const [r, s] = await Promise.all([getJ(`/api/history/range?hours=${histHours}`), getJ(`/api/summary?hours=${histHours}`)]);
   const ix = Object.fromEntries(r.cols.map((c, i) => [c, i]));
   const col = (row, c) => row[ix[c]];
