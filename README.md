@@ -22,7 +22,7 @@
 ## Features
 
 - **Live dashboard (1-second refresh)** — animated ring gauges for CPU, memory, system drive and battery, with a health badge that tells you at a glance whether the machine is running smoothly or under load.
-- **Live graphs (last 3 minutes)** — CPU usage (with average, peak and clock speed), RAM and page file, disk read/write, and network download/upload. Hover any graph for exact values at that moment.
+- **Live graphs (last 5 minutes)** — CPU usage (with average, peak and clock speed), RAM and page file, disk read/write, and network download/upload. Hover any graph for exact values at that moment.
 - **Per-core load** — a fill bar for every logical processor.
 - **Temperatures** — CPU package, every P-/E-core, SSD (with its warning/critical limits) and GPU, with a live chart, peak values, a Thermals page listing every sensor, and Normal / Warm / Hot / Critical status. Works out of the box with the installer ([details](#temperature-monitoring)).
 - **Processes** — the top 15 apps by CPU, memory, disk & network I/O or open connections, with a name filter and **End task**.

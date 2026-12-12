@@ -577,6 +577,42 @@ def _mem_work(seconds):
     return reps * size / (time.perf_counter() - t0) / 1e9
 
 
+def _read_uncached(path, chunk):
+    """Read a file straight from the disk, bypassing the Windows file cache (which still holds the
+    file we just wrote, and would otherwise report RAM speed). Returns seconds taken."""
+    if sys.platform != "win32":
+        raise OSError("unbuffered read is Windows-only")
+    from ctypes import wintypes as wt
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.argtypes = [wt.LPCWSTR, wt.DWORD, wt.DWORD, ctypes.c_void_p, wt.DWORD, wt.DWORD, wt.HANDLE]
+    k32.CreateFileW.restype = wt.HANDLE
+    k32.ReadFile.argtypes = [wt.HANDLE, ctypes.c_void_p, wt.DWORD, ctypes.POINTER(wt.DWORD), ctypes.c_void_p]
+    k32.CloseHandle.argtypes = [wt.HANDLE]
+    k32.VirtualAlloc.argtypes = [ctypes.c_void_p, ctypes.c_size_t, wt.DWORD, wt.DWORD]
+    k32.VirtualAlloc.restype = ctypes.c_void_p
+    k32.VirtualFree.argtypes = [ctypes.c_void_p, ctypes.c_size_t, wt.DWORD]
+    # GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, FILE_FLAG_NO_BUFFERING | FILE_FLAG_SEQUENTIAL_SCAN
+    h = k32.CreateFileW(str(path), 0x80000000, 1, None, 3, 0x20000000 | 0x08000000, None)
+    if h in (None, wt.HANDLE(-1).value):
+        raise ctypes.WinError(ctypes.get_last_error())
+    buf = k32.VirtualAlloc(None, chunk, 0x3000, 0x04)  # page-aligned, as unbuffered I/O requires
+    try:
+        if not buf:
+            raise ctypes.WinError(ctypes.get_last_error())
+        got = wt.DWORD()
+        t0 = time.perf_counter()
+        while True:
+            if not k32.ReadFile(h, buf, chunk, ctypes.byref(got), None):
+                raise ctypes.WinError(ctypes.get_last_error())
+            if got.value == 0:
+                break
+        return time.perf_counter() - t0
+    finally:
+        if buf:
+            k32.VirtualFree(buf, 0, 0x8000)
+        k32.CloseHandle(h)
+
+
 def run_benchmark(progress):
     res = {}
     dur = 3.0
@@ -611,12 +647,18 @@ def run_benchmark(progress):
         res["disk_write_mbs"] = round(fsize / (time.perf_counter() - t0) / 1e6, 1)
 
         progress("Disk read")
-        t0 = time.perf_counter()
-        with open(path, "rb", buffering=0) as f:
-            while f.read(len(chunk)):
-                pass
-        # note: may be served from OS cache, so read is an upper bound
-        res["disk_read_mbs"] = round(fsize / (time.perf_counter() - t0) / 1e6, 1)
+        try:
+            secs = _read_uncached(path, len(chunk))
+            res["disk_read_cached"] = False
+        except OSError:
+            # no unbuffered I/O here: the file may come from the OS cache, so this is an upper bound
+            t0 = time.perf_counter()
+            with open(path, "rb", buffering=0) as f:
+                while f.read(len(chunk)):
+                    pass
+            secs = time.perf_counter() - t0
+            res["disk_read_cached"] = True
+        res["disk_read_mbs"] = round(fsize / secs / 1e6, 1)
     finally:
         try:
             os.remove(path)
@@ -830,6 +872,18 @@ def current_health():
     return features.health_score(store.summary(24), latest_snap(), features._EV_CACHE["data"])
 
 
+_HEAVY_KEYS = frozenset(("procs_cpu", "procs_mem", "procs_io", "procs_net", "alerts"))
+
+
+def _qnum(q, key, default, cast=float):
+    """A number from the query string, or the default if it's missing or not a finite number."""
+    try:
+        v = cast(float((q.get(key) or [default])[0]))
+    except (TypeError, ValueError, OverflowError):
+        return cast(default)
+    return v if v == v and v not in (float("inf"), float("-inf")) else cast(default)
+
+
 class Handler(BaseHTTPRequestHandler):
     remote = False  # RemoteHandler: read-only LAN access with a token
 
@@ -940,13 +994,13 @@ class Handler(BaseHTTPRequestHandler):
                 s["remote"]["running"] = remote_server is not None
             self._json(s)
         elif path == "/api/history/range":
-            hours = float((q.get("hours") or ["24"])[0])
+            hours = _qnum(q, "hours", 24)
             self._json(store.range(max(0.25, min(hours, 24 * 30))))
         elif path == "/api/heatmap":
-            days = int(float((q.get("days") or ["7"])[0]))
+            days = _qnum(q, "days", 7, int)
             self._json(store.heatmap(max(1, min(days, 30))))
         elif path == "/api/summary":
-            hours = float((q.get("hours") or ["24"])[0])
+            hours = _qnum(q, "hours", 24)
             self._json({**store.summary(max(1, min(hours, 24 * 30))), "health": current_health()})
         elif path == "/api/alerts":
             self._json(list(alerts.recent))
@@ -971,20 +1025,24 @@ class Handler(BaseHTTPRequestHandler):
             res = [None] * len(peers)
 
             def one(i, p):
-                res[i] = {**p, **features.fetch_peer(p["api"])}
+                res[i] = {**features.fetch_peer(p["api"]), "name": p["name"], "url": p["url"]}
             ts = [threading.Thread(target=one, args=(i, p)) for i, p in enumerate(peers)]
             [t.start() for t in ts]
             [t.join(6) for t in ts]
             self._json([{k: v for k, v in (r or {}).items() if k != "api"} for r in res])
-        elif self.path == "/api/history":
+        elif path == "/api/history":
             with sampler.cond:
-                self._json(list(sampler.history))
+                hist = list(sampler.history)
+            # The graphs only need the numbers; the process lists are by far the biggest part of each
+            # snapshot, so only the newest one keeps them (the page renders its tables from that one).
+            self._json([s if i == len(hist) - 1 else {k: v for k, v in s.items() if k not in _HEAVY_KEYS}
+                        for i, s in enumerate(hist)])
         elif self.path == "/api/benchmark":
             self._json(Bench.state)
         elif self.path == "/api/speedtest":
             self._json(features.SpeedTest.state)
         elif path == "/api/speedtest/history":
-            days = int(float((q.get("days") or ["30"])[0]))
+            days = _qnum(q, "days", 30, int)
             self._json(store.speedtests(max(1, min(days, 365))))
         elif self.path.startswith("/api/update/check"):
             self._json(Updater.check(force="force=1" in self.path))
