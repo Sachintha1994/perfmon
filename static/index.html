@@ -42,6 +42,11 @@
 </nav>
   <div class="side-foot">
     <button class="upd-pill" id="updPill" hidden data-goto="system"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg><span id="updPillText">Update available</span></button>
+    <div class="side-meters" aria-label="Live usage">
+      <div class="r"><span>CPU</span><div class="t"><i id="smCpu"></i></div><b id="smCpuV">–</b></div>
+      <div class="r"><span>Memory</span><div class="t"><i id="smMem"></i></div><b id="smMemV">–</b></div>
+      <div class="r"><span>Drive</span><div class="t"><i id="smDisk"></i></div><b id="smDiskV">–</b></div>
+    </div>
     <div class="pill"><i class="pulse off" id="liveDot"></i><span id="liveText">Connecting…</span></div>
     <div class="btn-row">
       <button id="pauseBtn" title="Pause live updates"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg><span>Pause</span></button>
@@ -71,6 +76,21 @@
       <div class="card c3 gauge-card" id="gThird"></div>
       <div class="card c3 gauge-card" id="gBat"></div>
 
+      <div class="card c8">
+        <div class="card-h"><h3>CPU usage</h3><span class="muted">% of all cores · last 3 minutes</span></div>
+        <div class="stats">
+          <div class="stat"><div class="label">Now</div><div class="v" id="sCpuNow">–</div></div>
+          <div class="stat"><div class="label">3-min average</div><div class="v" id="sCpuAvg">–</div></div>
+          <div class="stat"><div class="label">3-min peak</div><div class="v" id="sCpuPeak">–</div></div>
+          <div class="stat"><div class="label">Clock speed</div><div class="v" id="sCpuFreq">–</div></div>
+        </div>
+        <div class="chart tall" id="cCpu"></div>
+      </div>
+      <div class="card c4 cores-card">
+        <div class="card-h"><h3>Per-core load</h3><span class="muted" id="coreMeta">–</span></div>
+        <div class="cores" id="cores"></div>
+      </div>
+
       <div class="card c3 kpi">
         <div class="top"><div class="card-h" style="margin:0"><h3>Download</h3></div><span class="ico down"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v14M6 12l6 6 6-6"/></svg></span></div>
         <div class="num" id="kDown">–</div><div class="sub" id="kDownSub">Live · this PC</div>
@@ -94,21 +114,6 @@
         <div class="st-bar"><i id="stBar"></i></div>
         <div class="st-foot"><span class="muted" id="stNote">Measures your connection's maximum speed against Cloudflare (uses about 35 MB).</span>
           <button class="cta" id="stBtn">Test speed</button></div>
-      </div>
-
-      <div class="card c8">
-        <div class="card-h"><h3>CPU usage</h3><span class="muted">% of all cores · last 3 minutes</span></div>
-        <div class="stats">
-          <div class="stat"><div class="label">Now</div><div class="v" id="sCpuNow">–</div></div>
-          <div class="stat"><div class="label">3-min average</div><div class="v" id="sCpuAvg">–</div></div>
-          <div class="stat"><div class="label">3-min peak</div><div class="v" id="sCpuPeak">–</div></div>
-          <div class="stat"><div class="label">Clock speed</div><div class="v" id="sCpuFreq">–</div></div>
-        </div>
-        <div class="chart tall" id="cCpu"></div>
-      </div>
-      <div class="card c4 cores-card">
-        <div class="card-h"><h3>Per-core load</h3><span class="muted" id="coreMeta">–</span></div>
-        <div class="cores" id="cores"></div>
       </div>
 
       <div class="card c8 temps-on" hidden>
