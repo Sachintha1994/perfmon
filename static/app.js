@@ -252,7 +252,8 @@ const redrawAll = () => Object.values(charts).forEach(c => c.draw());
 function go(page) {
   if (!document.getElementById("p-" + page)) page = "overview";
   history.replaceState(null, "", "#" + page);
-  document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.page === page));
+  document.querySelectorAll("#nav a").forEach(a => { const on = a.dataset.page === page; a.classList.toggle("on", on);
+    on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"); });
   moveNavInd(!go.booted);
   const prev = document.querySelector(".page.on"), el = $("p-" + page);
   el.querySelectorAll(".card").forEach((c, i) => c.style.setProperty("--i", i));
@@ -301,7 +302,10 @@ document.fonts?.ready.then(() => { moveNavInd(true); redrawAll(); });
 // card spotlight follows the cursor
 addEventListener("pointermove", e => { const c = e.target.closest?.(".card"); if (!c || REDUCED) return;
   const r = c.getBoundingClientRect(); c.style.setProperty("--mx", `${e.clientX - r.left}px`); c.style.setProperty("--my", `${e.clientY - r.top}px`); });
-document.querySelectorAll("#nav a, [data-goto]").forEach(a => a.onclick = () => go(a.dataset.page || a.dataset.goto));
+// page links get a real href so Tab and Enter reach them (WCAG 2.1.1); go() still does the switching
+document.querySelectorAll("#nav a, [data-goto]").forEach(a => { const pg = a.dataset.page || a.dataset.goto;
+  if (a.tagName === "A") a.href = "#" + pg;
+  a.onclick = e => { e.preventDefault(); go(pg); }; });
 addEventListener("hashchange", () => go(location.hash.slice(1)));
 
 // ================= render =================
