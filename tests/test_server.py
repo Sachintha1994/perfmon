@@ -128,3 +128,41 @@ def test_serves_split_ui_assets(live):
         assert status == 200 and headers["Content-Type"].startswith(ctype) and body
     assert req(live, "GET", "/app.js")[0] == 403          # still needs the session
     assert req(live, "GET", "/server.py", cookie())[0] == 404
+
+
+def test_quit_app_does_not_recurse(monkeypatch):
+    """Destroying a window fires its closing event, which calls quit_app again: that must not loop."""
+    import threading as th
+    exits, destroyed = [], []
+
+    class Win:
+        def destroy(self):
+            destroyed.append(self)
+            server.quit_app()  # what the closing handler used to do
+
+    monkeypatch.setattr(server, "_quit_lock", th.Lock())
+    monkeypatch.setattr(server, "tray", None)
+    monkeypatch.setattr(server, "overlay_window", None)
+    monkeypatch.setattr(server, "main_window", Win())
+    monkeypatch.setattr(server.os, "_exit", exits.append)
+    server.quit_app()
+    assert len(destroyed) == 1 and exits == [0]
+    server.quit_app()  # a later call does nothing
+    assert exits == [0]
+
+
+def test_quit_from_close_event_leaves_closing_window_alone(monkeypatch):
+    import threading as th
+    destroyed = []
+
+    class Win:
+        def destroy(self):
+            destroyed.append(self)
+
+    monkeypatch.setattr(server, "_quit_lock", th.Lock())
+    monkeypatch.setattr(server, "tray", None)
+    monkeypatch.setattr(server, "overlay_window", None)
+    monkeypatch.setattr(server, "main_window", Win())
+    monkeypatch.setattr(server.os, "_exit", lambda code: None)
+    server.quit_app(from_close_event=True)
+    assert destroyed == []
