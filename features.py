@@ -156,7 +156,8 @@ class Settings:
 # Long-term history (SQLite): one averaged row every 10 s, top apps every minute
 # --------------------------------------------------------------------------- #
 COLS = ("cpu", "mem", "swap", "cpu_temp", "gpu_temp", "disk_temp", "disk_r", "disk_w",
-        "net_rx", "net_tx", "power_cpu", "power_bat", "battery", "clock", "gpu_load", "throttle", "ping")
+        "net_rx", "net_tx", "power_cpu", "power_bat", "battery", "clock", "gpu_load", "throttle", "ping",
+        "plugged")
 MAX_COLS = {"cpu_temp", "gpu_temp", "disk_temp", "throttle"}   # keep the peak, not the average
 
 
@@ -176,6 +177,7 @@ def flatten(s):
         "clock": t.get("cpu_clock") or s.get("freq"), "gpu_load": g.get("load"),
         "throttle": 1 if th.get("active") else 0,
         "ping": (net.get("internet") or {}).get("last"),
+        "plugged": None if not s.get("battery") else (1 if s["battery"]["plugged"] else 0),
     }
 
 
@@ -194,8 +196,17 @@ class History:
             # speed tests are few and small: kept for a year, independent of history_days
             self.db.execute("CREATE TABLE IF NOT EXISTS speedtests (t INTEGER PRIMARY KEY, ping REAL, jitter REAL, "
                             "down REAL, up REAL, auto INTEGER)")
+            # columns added in later versions (CREATE TABLE IF NOT EXISTS leaves old databases as they were)
+            have = {r[1] for r in self.db.execute("PRAGMA table_info(samples)")}
+            for c in COLS:
+                if c not in have:
+                    self.db.execute(f"ALTER TABLE samples ADD COLUMN {c} REAL")
+            # battery capacity once a day, to show wear over months (kept independent of history_days)
+            self.db.execute("CREATE TABLE IF NOT EXISTS battery_capacity (day TEXT PRIMARY KEY, full REAL, "
+                            "design REAL, wear REAL)")
             self.db.commit()
         self.buf, self.apps, self.last_flush, self.last_apps, self.last_prune = [], {}, time.time(), time.time(), 0
+        self.last_capacity = 0
 
     def add(self, snap):
         self.buf.append(flatten(snap))
@@ -223,6 +234,14 @@ class History:
                                     [(int(now), k, v[0] / n, v[1]) for k, v in top])
                 self.db.commit()
             self.apps, self.last_apps = {}, now
+        bhw = (snap.get("temps") or {}).get("battery_hw") or {}
+        if now - self.last_capacity >= 3600 and bhw.get("full"):
+            with self.lock:
+                self.db.execute("INSERT OR REPLACE INTO battery_capacity VALUES (?, ?, ?, ?)",
+                                (time.strftime("%Y-%m-%d", time.localtime(now)), bhw["full"], bhw.get("design"),
+                                 bhw.get("wear")))
+                self.db.commit()
+            self.last_capacity = now
         if now - self.last_prune > 3600:
             cut = now - self.settings.get("history_days") * 86400
             with self.lock:
@@ -230,6 +249,16 @@ class History:
                     self.db.execute(f"DELETE FROM {tbl} WHERE t < ?", (cut,))
                 self.db.commit()
             self.last_prune = now
+
+    def battery_report(self, hours):
+        """Discharge sessions (stretches on battery), drain speed and capacity over time."""
+        since = time.time() - hours * 3600
+        with self.lock:
+            rows = self.db.execute("SELECT t, battery, plugged, power_bat FROM samples WHERE t >= ? AND battery "
+                                   "IS NOT NULL AND plugged IS NOT NULL ORDER BY t", (since,)).fetchall()
+            cap = self.db.execute("SELECT day, full, design, wear FROM battery_capacity ORDER BY day").fetchall()
+        return {"hours": hours, **battery_sessions(rows),
+                "capacity": [{"day": d, "full": f, "design": g, "wear": w} for d, f, g, w in cap]}
 
     def log_event(self, kind, text):
         with self.lock:
@@ -301,6 +330,41 @@ class History:
             "apps": [{"name": a[0], "cpu": a[1], "mem": a[2]} for a in apps],
             "events": [{"t": e[0], "kind": e[1], "text": e[2]} for e in events],
         }
+
+
+def battery_sessions(rows, gap=120):
+    """Split (t, percent, plugged, watts) rows into discharge sessions. A row counts as on battery when
+    the charger was out for most of its 10 s; a pause longer than `gap` (PC off or asleep) ends a session."""
+    sessions, cur, prev_t = [], None, None
+    for t, pct, plugged, watts in rows:
+        on_bat = plugged < 0.5
+        if cur and (not on_bat or t - prev_t > gap):
+            sessions.append(cur)
+            cur = None
+        if on_bat:
+            if cur is None:
+                cur = {"start": t, "end": t, "from": pct, "to": pct, "w": []}
+            cur.update(end=t, to=pct)
+            if watts:
+                cur["w"].append(watts)
+        prev_t = t
+    if cur:
+        sessions.append(cur)
+    out = []
+    for c in sessions:
+        secs = c["end"] - c["start"]
+        if secs < 300:  # ignore unplugging for a moment
+            continue
+        used = max(0.0, c["from"] - c["to"])
+        out.append({"start": c["start"], "end": c["end"], "secs": secs, "from": c["from"], "to": c["to"],
+                    "per_hour": used / (secs / 3600), "watts": sum(c["w"]) / len(c["w"]) if c["w"] else None})
+    total = sum(x["secs"] for x in out)
+    used = sum(max(0.0, x["from"] - x["to"]) for x in out)
+    per_hour = used / (total / 3600) if total and used else None
+    watts = [x["watts"] for x in out if x["watts"]]
+    return {"sessions": list(reversed(out))[:20], "on_battery_secs": total, "per_hour": per_hour,
+            "full_runtime_h": 100 / per_hour if per_hour else None,
+            "watts": sum(watts) / len(watts) if watts else None}
 
 
 def health_score(summary, snap, events_info):
@@ -655,6 +719,103 @@ def app_connections():
     except (psutil.AccessDenied, OSError):
         pass
     return counts
+
+
+# --------------------------------------------------------------------------- #
+# GPU usage per app (Windows "GPU Engine" performance counters, like Task Manager)
+# --------------------------------------------------------------------------- #
+_GPU_INST = re.compile(r"pid_(\d+)_.*_engtype_(.+)$", re.I)
+
+
+def gpu_by_pid(items):
+    """{instance name: utilization %} -> {pid: busiest engine %}. Task Manager shows an app's GPU % as
+    its busiest engine type (3D, Copy, Video Decode...), each summed over that app's engines."""
+    per = {}
+    for name, val in items.items():
+        m = _GPU_INST.search(name or "")
+        if m and val and val > 0:
+            key = (int(m.group(1)), m.group(2).strip().lower())
+            per[key] = per.get(key, 0.0) + val
+    out = {}
+    for (pid, _), v in per.items():
+        out[pid] = min(100.0, max(out.get(pid, 0.0), v))
+    return out
+
+
+class GpuProcs:
+    """Reads \\GPU Engine(*)\\Utilization Percentage through PDH (Windows 10 1709+, no admin needed).
+    English counter names work in every Windows language. The query is rebuilt every 30 s so it picks
+    up apps started since; any failure just means no GPU column."""
+    PATH = "\\GPU Engine(*)\\Utilization Percentage"
+    REBUILD = 30.0
+
+    def __init__(self):
+        self.ok = os.name == "nt"
+        self._q = self._c = None
+        self._built = 0.0
+        self._pdh = None
+
+    def _api(self):
+        from ctypes import wintypes as wt
+        pdh = ctypes.WinDLL("pdh")
+        pdh.PdhOpenQueryW.argtypes = [wt.LPCWSTR, ctypes.c_size_t, ctypes.POINTER(wt.HANDLE)]
+        pdh.PdhAddEnglishCounterW.argtypes = [wt.HANDLE, wt.LPCWSTR, ctypes.c_size_t, ctypes.POINTER(wt.HANDLE)]
+        pdh.PdhCollectQueryData.argtypes = [wt.HANDLE]
+        pdh.PdhGetFormattedCounterArrayW.argtypes = [wt.HANDLE, wt.DWORD, ctypes.POINTER(wt.DWORD),
+                                                     ctypes.POINTER(wt.DWORD), ctypes.c_void_p]
+        pdh.PdhCloseQuery.argtypes = [wt.HANDLE]
+        for f in ("PdhOpenQueryW", "PdhAddEnglishCounterW", "PdhCollectQueryData",
+                  "PdhGetFormattedCounterArrayW", "PdhCloseQuery"):
+            getattr(pdh, f).restype = wt.DWORD
+        return pdh
+
+    def _build(self):
+        from ctypes import wintypes as wt
+        if self._q:
+            self._pdh.PdhCloseQuery(self._q)
+            self._q = None
+        q, c = wt.HANDLE(), wt.HANDLE()
+        if self._pdh.PdhOpenQueryW(None, 0, ctypes.byref(q)):
+            raise OSError("PdhOpenQuery failed")
+        if self._pdh.PdhAddEnglishCounterW(q, self.PATH, 0, ctypes.byref(c)):
+            self._pdh.PdhCloseQuery(q)
+            raise OSError("no GPU Engine counters")
+        self._pdh.PdhCollectQueryData(q)  # rates need two samples: the first is the baseline
+        self._q, self._c, self._built = q, c, time.monotonic()
+
+    def read(self):
+        """{pid: GPU %}, or {} when unavailable. Call every couple of seconds."""
+        if not self.ok:
+            return {}
+        try:
+            from ctypes import wintypes as wt
+            if self._pdh is None:
+                self._pdh = self._api()
+            if not self._q or time.monotonic() - self._built > self.REBUILD:
+                self._build()
+                return {}
+            if self._pdh.PdhCollectQueryData(self._q):
+                return {}
+
+            class VAL(ctypes.Structure):
+                _fields_ = [("status", wt.DWORD), ("value", ctypes.c_double)]
+
+            class ITEM(ctypes.Structure):
+                _fields_ = [("name", wt.LPWSTR), ("v", VAL)]
+
+            FMT = 0x00000200 | 0x00008000  # PDH_FMT_DOUBLE | PDH_FMT_NOCAP100
+            size, count = wt.DWORD(0), wt.DWORD(0)
+            rc = self._pdh.PdhGetFormattedCounterArrayW(self._c, FMT, ctypes.byref(size), ctypes.byref(count), None)
+            if rc != 0x800007D2 or not size.value:  # PDH_MORE_DATA
+                return {}
+            buf = (ctypes.c_byte * size.value)()
+            if self._pdh.PdhGetFormattedCounterArrayW(self._c, FMT, ctypes.byref(size), ctypes.byref(count), buf):
+                return {}
+            arr = ctypes.cast(buf, ctypes.POINTER(ITEM))
+            return gpu_by_pid({arr[i].name: arr[i].v.value for i in range(count.value) if arr[i].v.status in (0, 1)})
+        except Exception:
+            self.ok = False  # no counters on this PC (old Windows, no WDDM 2 driver): stop trying
+            return {}
 
 
 # --------------------------------------------------------------------------- #
