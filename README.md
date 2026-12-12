@@ -230,6 +230,8 @@ perfmon/
 
 ## Changelog
 
+**1.5.3** — New look: the Aurora style is now the default, with Fluent, Neon and the original Ember style to pick from in Settings → Appearance. Fix: ending PerfMon from Task Manager (also when it runs as administrator or is hidden in the tray) no longer shows a .NET "InsufficientExecutionStackException" error; PerfMon now closes cleanly.
+
 **1.5.2** — New: GPU usage per app (Processes → By GPU), a battery report on the History page (time on battery, drain per hour, how long a full charge lasts, capacity over time), and network speed per app when PerfMon runs as administrator. Wi-Fi details and the router ping now work on Windows in any language. The benchmark's disk read now measures the disk, not the file cache. Security: data from other PCs (Other PCs page) is now checked and escaped. Faster first load. Now MIT-licensed, with tests and automatic builds on GitHub Actions.
 
 **1.5.1** — Fix: hovering a gauge that sits inside another card (History health score, Overview thermal status, Hardware) no longer lifts it as a square box with a hard shadow.
