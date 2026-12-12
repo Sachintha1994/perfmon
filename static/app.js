@@ -1,5 +1,9 @@
 // ================= helpers =================
 const $ = id => document.getElementById(id);
+// apply the saved style before anything reads colours (see "appearance" below)
+const SKINS = ["aurora", "fluent", "neon", "ember"], DEFAULT_SKIN = "aurora";
+document.documentElement.dataset.skin = SKINS.includes(localStorage.perfmonSkin) ? localStorage.perfmonSkin : DEFAULT_SKIN;
+if (localStorage.perfmonTheme) document.documentElement.dataset.theme = localStorage.perfmonTheme;
 const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const fmtBytes = (b, d = 1) => { if (b == null) return "–"; const u = ["B","KB","MB","GB","TB"]; let i = 0;
   while (Math.abs(b) >= 1000 && i < u.length - 1) { b /= 1024; i++; }
@@ -731,9 +735,17 @@ function connect() {
   es.onerror = () => setLive("off");
 }
 $("pauseBtn").onclick = () => { paused = !paused; $("pauseBtn").querySelector("span").textContent = paused ? "Resume" : "Pause"; setLive(paused ? "paused" : "live"); };
-$("themeBtn").onclick = () => { const r = document.documentElement; r.dataset.theme = r.dataset.theme === "dark" ? "light" : "dark";
-  localStorage.perfmonTheme = r.dataset.theme; redrawAll(); };
-if (localStorage.perfmonTheme) document.documentElement.dataset.theme = localStorage.perfmonTheme;
+// ---- appearance: light/dark theme + style (skin); both kept in this PC's localStorage ----
+const syncLook = () => { const r = document.documentElement.dataset;
+  document.querySelectorAll("#setTheme button").forEach(b => b.classList.toggle("on", b.dataset.v === r.theme));
+  document.querySelectorAll("#setSkin .skin").forEach(b => { const on = b.dataset.v === r.skin; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); }); };
+const setTheme = t => { document.documentElement.dataset.theme = t; localStorage.perfmonTheme = t; syncLook(); redrawAll(); };
+const setSkin = s => { if (!SKINS.includes(s)) s = DEFAULT_SKIN;
+  document.documentElement.dataset.skin = s; localStorage.perfmonSkin = s; syncLook(); redrawAll(); };
+$("themeBtn").onclick = () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+document.querySelectorAll("#setTheme button").forEach(b => b.onclick = () => setTheme(b.dataset.v));
+document.querySelectorAll("#setSkin .skin").forEach(b => b.onclick = () => setSkin(b.dataset.v));
+syncLook();
 
 // ================= benchmark =================
 const STAGES = ["CPU single-core", "CPU multi-core", "Memory bandwidth", "Disk write", "Disk read"];
