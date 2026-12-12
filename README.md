@@ -254,6 +254,20 @@ perfmon/
 
 **1.0.0** — First release: live dashboard, CPU / memory / disk / network graphs, per-core load, processes, storage, benchmark with history, dark and light themes, Windows installer.
 
+## Code signing
+
+Installers are Authenticode-signed for free through [SignPath Foundation](https://signpath.org), which signs open-source projects. This is separate from the offline Ed25519 signature that the in-app updater checks. One-time setup:
+
+1. Apply at [signpath.org/apply](https://signpath.org/apply) with this repository (it is MIT-licensed).
+2. Once accepted, create a project with slug `perfmon` and a signing policy `release-signing` in SignPath, linked to this repository's GitHub Actions.
+3. Add the repository secret `SIGNPATH_API_TOKEN` and the variable `SIGNPATH_ORGANIZATION_ID` (Settings → Secrets and variables → Actions).
+
+Then pushing a `v*` tag builds the installer, has SignPath sign it, and attaches `PerfMon-signed-<tag>` to the Actions run. Download that file, run `python packaging\sign_release.py sign PerfMon-Setup.exe` on the **signed** file (Authenticode changes the bytes, so the Ed25519 signature must come last), and upload both to the release. Until the secrets exist, the signing step is skipped.
+
+## License
+
+PerfMon is released under the [MIT License](LICENSE).
+
 ## License notes
 
 PerfMon's installer bundles [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) (MPL-2.0) and [PawnIO](https://github.com/namazso/PawnIO) (GPL-2.0) unmodified. Their license texts are in [`packaging/licenses/`](packaging/licenses) and [`packaging/THIRD-PARTY-NOTICES.txt`](packaging/THIRD-PARTY-NOTICES.txt), and are installed with the app.
