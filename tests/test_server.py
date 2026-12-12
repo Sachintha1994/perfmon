@@ -1,0 +1,120 @@
+"""HTTP security boundaries and update verification, against a real local server."""
+import base64
+import http.client
+import json
+import threading
+from collections import deque
+
+import pytest
+
+import features
+import server
+
+
+def test_version_compare():
+    assert server._ver("v1.10.0") > server._ver("1.9.9")
+    assert server._ver("1.5.1-beta") == (1, 5, 1)
+    assert server._ver("garbage") == (0,)
+
+
+def test_release_signature():
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    key = Ed25519PrivateKey.generate()
+    pub = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
+    data = b"installer bytes"
+    sig = base64.b64encode(key.sign(data)).decode()
+    orig, server.UPDATE_PUBLIC_KEY = server.UPDATE_PUBLIC_KEY, pub
+    try:
+        assert server.verify_release_signature(data, sig)
+        assert not server.verify_release_signature(data + b"x", sig)
+        assert not server.verify_release_signature(data, "not base64!")
+    finally:
+        server.UPDATE_PUBLIC_KEY = orig
+
+
+def test_qnum():
+    assert server._qnum({"h": ["2"]}, "h", 24) == 2.0
+    assert server._qnum({"h": ["abc"]}, "h", 24) == 24.0
+    assert server._qnum({"h": ["nan"]}, "h", 24) == 24.0
+    assert server._qnum({"h": ["inf"]}, "h", 7, int) == 7
+    assert server._qnum({}, "h", 7, int) == 7
+
+
+class FakeSampler:
+    def __init__(self):
+        self.cond = threading.Condition()
+        full = {"cpu": 1.0, "procs_cpu": [{"name": "a"}], "procs_mem": [], "procs_io": [], "procs_net": [],
+                "alerts": [], "partitions": []}
+        self.history = deque([dict(full, cpu=float(i)) for i in range(3)])
+        self.latest = self.history[-1]
+        self.seq = 3
+
+
+@pytest.fixture
+def live(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "sampler", FakeSampler())
+    monkeypatch.setattr(server, "settings", features.Settings(tmp_path / "s.json"))
+    srv = server.ExclusiveServer(("127.0.0.1", 0), server.Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield srv.server_address[1]
+    srv.shutdown()
+
+
+def req(port, method, path, headers=None, body=None):
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    c.request(method, path, body=body, headers={"Host": f"127.0.0.1:{port}", **(headers or {})})
+    r = c.getresponse()
+    data = r.read()
+    c.close()
+    return r.status, dict(r.getheaders()), data
+
+
+def cookie():
+    return {"Cookie": f"pmsess={server.SESSION}"}
+
+
+def test_requires_session(live):
+    assert req(live, "GET", "/api/history")[0] == 403
+    assert req(live, "GET", "/api/history", {"Cookie": "pmsess=wrong"})[0] == 403
+
+
+def test_blocks_dns_rebinding(live):
+    assert req(live, "GET", "/api/history", {**cookie(), "Host": "evil.example"})[0] == 403
+
+
+def test_session_link_sets_cookie(live):
+    status, headers, _ = req(live, "GET", f"/?k={server.SESSION}")
+    assert status == 302 and headers["Location"] == "/"
+    assert "HttpOnly" in headers["Set-Cookie"] and "SameSite=Strict" in headers["Set-Cookie"]
+
+
+def test_history_keeps_process_lists_only_on_newest(live):
+    status, _, body = req(live, "GET", "/api/history", cookie())
+    hist = json.loads(body)
+    assert status == 200 and [h["cpu"] for h in hist] == [0.0, 1.0, 2.0]
+    assert all("procs_cpu" not in h for h in hist[:-1])
+    assert hist[-1]["procs_cpu"] == [{"name": "a"}]
+
+
+def test_post_needs_custom_header(live):
+    body = json.dumps({"units": "F"})
+    assert req(live, "POST", "/api/settings", cookie(), body)[0] == 403
+    status, _, _ = req(live, "POST", "/api/settings", {**cookie(), "X-PerfMon": "1",
+                                                      "Content-Type": "application/json"}, body)
+    assert status == 200 and server.settings.get("units") == "F"
+
+
+def test_remote_view_needs_token_and_is_read_only(live, tmp_path):
+    srv = server.ExclusiveServer(("127.0.0.1", 0), server.RemoteHandler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port = srv.server_address[1]
+    try:
+        token = server.settings.get("remote", "token")
+        assert req(port, "GET", "/api/info")[0] == 403
+        assert req(port, "GET", "/api/startup?token=" + token)[0] == 403  # not on the read-only list
+        status, _, body = req(port, "GET", "/api/settings?token=" + token)
+        assert status == 200 and json.loads(body) == {"units": "C"}  # no token or peers leaked
+        assert req(port, "POST", "/api/settings", {"X-PerfMon": "1"}, "{}")[0] == 403
+    finally:
+        srv.shutdown()
