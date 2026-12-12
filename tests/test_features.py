@@ -135,3 +135,56 @@ def test_default_gateway_route_print(monkeypatch):
 def test_exe_of():
     assert features._exe_of('"C:\\Program Files\\App\\app.exe" --min') == "C:\\Program Files\\App\\app.exe"
     assert features._exe_of("C:\\Tools\\x.exe /s") == "C:\\Tools\\x.exe"
+
+
+def test_gpu_by_pid_uses_busiest_engine():
+    items = {
+        "pid_100_luid_0x0_0x1_phys_0_eng_0_engtype_3D": 20.0,
+        "pid_100_luid_0x0_0x1_phys_0_eng_1_engtype_3D": 15.0,       # same engine type: summed
+        "pid_100_luid_0x0_0x1_phys_0_eng_4_engtype_VideoDecode": 30.0,
+        "pid_200_luid_0x0_0x1_phys_0_eng_0_engtype_Copy": 0.0,       # idle apps are left out
+        "pid_300_luid_0x0_0x1_phys_0_eng_0_engtype_3D": 250.0,       # capped at 100
+        "garbage": 50.0,
+    }
+    assert features.gpu_by_pid(items) == {100: 35.0, 300: 100.0}
+
+
+def test_gpu_procs_off_windows_is_empty():
+    g = features.GpuProcs()
+    g.ok = False
+    assert g.read() == {}
+
+
+def test_battery_sessions():
+    rows = []
+    t = 0
+    for i in range(60):          # 10 min unplugged, 100% -> 95%
+        rows.append((t, 100 - i * 5 / 59, 0, 8.0))
+        t += 10
+    rows.append((t, 95, 1, None))  # plugged in
+    t += 10
+    rows.append((t + 3600, 90, 0, None))  # short blip after a long gap: ignored (< 5 min)
+    r = features.battery_sessions(rows)
+    (s,) = r["sessions"]
+    assert s["secs"] == 590 and round(s["from"]) == 100 and round(s["to"]) == 95
+    assert r["per_hour"] == pytest.approx(5 / (590 / 3600))
+    assert r["full_runtime_h"] == pytest.approx(100 / r["per_hour"])
+    assert r["watts"] == 8.0
+    assert features.battery_sessions([]) == {"sessions": [], "on_battery_secs": 0, "per_hour": None,
+                                             "full_runtime_h": None, "watts": None}
+
+
+def test_history_migrates_old_db_and_stores_battery(settings, tmp_path):
+    import sqlite3
+    db = tmp_path / "old.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE samples (t INTEGER PRIMARY KEY, cpu REAL)")  # a database from an older version
+    con.commit()
+    con.close()
+    h = features.History(db, settings)
+    cols = {r[1] for r in h.db.execute("PRAGMA table_info(samples)")}
+    assert set(features.COLS) <= cols
+    h.add(snap(battery={"percent": 80, "plugged": False},
+               temps={"cpu": 60, "battery_hw": {"full": 45000, "design": 50000, "wear": 10}}))
+    rep = h.battery_report(24)
+    assert rep["capacity"][0]["full"] == 45000 and rep["sessions"] == []
