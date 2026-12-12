@@ -709,6 +709,112 @@ class NetQuality(threading.Thread):
         return res
 
 
+def is_admin():
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except (AttributeError, OSError):
+        return False
+
+
+def net_rates(prev, now, dt):
+    """{conn: (in, out) byte counters} twice -> {pid: (rx/s, tx/s)}. Keys are (pid, conn id); a
+    connection seen for the first time only sets its baseline, and counter drops are ignored."""
+    out = {}
+    for key, (bi, bo) in now.items():
+        if key not in prev:
+            continue
+        pi, po = prev[key]
+        rx, tx = max(0, bi - pi) / dt, max(0, bo - po) / dt
+        if rx or tx:
+            a = out.get(key[0], (0.0, 0.0))
+            out[key[0]] = (a[0] + rx, a[1] + tx)
+    return out
+
+
+class AppNet:
+    """Download/upload speed per app from TCP extended statistics (GetPerTcpConnectionEStats).
+    Turning statistics on for a connection needs administrator rights, so this only works when
+    PerfMon runs as admin; otherwise `ok` is False and the page shows connection counts only.
+    Covers IPv4 TCP (most traffic); UDP such as QUIC and video calls isn't counted."""
+
+    def __init__(self):
+        self.ok = os.name == "nt" and is_admin()
+        self._prev, self._t, self._api = {}, None, None
+
+    def _setup(self):
+        from ctypes import wintypes as wt
+
+        class ROW(ctypes.Structure):  # MIB_TCPROW_OWNER_PID; its first 5 fields are a MIB_TCPROW
+            _fields_ = [("state", wt.DWORD), ("laddr", wt.DWORD), ("lport", wt.DWORD),
+                        ("raddr", wt.DWORD), ("rport", wt.DWORD), ("pid", wt.DWORD)]
+
+        class ROD(ctypes.Structure):  # TCP_ESTATS_DATA_ROD_v0
+            _fields_ = [("bytes_out", ctypes.c_uint64), ("segs_out", ctypes.c_uint64),
+                        ("bytes_in", ctypes.c_uint64), ("segs_in", ctypes.c_uint64),
+                        ("all_out", ctypes.c_uint64), ("all_in", ctypes.c_uint64),
+                        ("soft_err", wt.ULONG), ("soft_reason", wt.ULONG), ("snd_una", wt.ULONG),
+                        ("snd_nxt", wt.ULONG), ("snd_max", wt.ULONG), ("acked", ctypes.c_uint64),
+                        ("rcv_nxt", wt.ULONG), ("received", ctypes.c_uint64)]
+
+        ip = ctypes.WinDLL("iphlpapi")
+        ip.GetExtendedTcpTable.argtypes = [ctypes.c_void_p, ctypes.POINTER(wt.DWORD), wt.BOOL, wt.ULONG,
+                                           ctypes.c_int, wt.ULONG]
+        ip.SetPerTcpConnectionEStats.argtypes = [ctypes.POINTER(ROW), ctypes.c_int, ctypes.c_void_p, wt.ULONG,
+                                                 wt.ULONG, wt.ULONG]
+        ip.GetPerTcpConnectionEStats.argtypes = [ctypes.POINTER(ROW), ctypes.c_int, ctypes.c_void_p, wt.ULONG,
+                                                 wt.ULONG, ctypes.c_void_p, wt.ULONG, wt.ULONG,
+                                                 ctypes.c_void_p, wt.ULONG, wt.ULONG]
+        for f in ("GetExtendedTcpTable", "SetPerTcpConnectionEStats", "GetPerTcpConnectionEStats"):
+            getattr(ip, f).restype = wt.ULONG
+        self._api = (ip, ROW, ROD)
+        self._enabled = set()
+
+    def _rows(self):
+        from ctypes import wintypes as wt
+        ip, ROW, _ = self._api
+        size = wt.DWORD(0)
+        ip.GetExtendedTcpTable(None, ctypes.byref(size), False, 2, 4, 0)  # AF_INET, OWNER_PID_CONNECTIONS
+        for _ in range(3):  # the table can grow between the two calls
+            buf = (ctypes.c_byte * (size.value + 4096))()
+            size = wt.DWORD(len(buf))
+            if ip.GetExtendedTcpTable(buf, ctypes.byref(size), False, 2, 4, 0) == 0:
+                n = wt.DWORD.from_buffer(buf).value
+                return list((ROW * n).from_buffer(buf, 4))
+        return []
+
+    def read(self):
+        """{pid: (rx bytes/s, tx bytes/s)}; {} until two samples exist, or when unavailable."""
+        if not self.ok:
+            return {}
+        try:
+            if self._api is None:
+                self._setup()
+            ip, ROW, ROD = self._api
+            now, t, alive = {}, time.monotonic(), set()
+            on = ctypes.c_ubyte(1)  # TCP_ESTATS_DATA_RW_v0.EnableCollection
+            for r in self._rows():
+                if r.state != 5 or not r.pid:  # established only
+                    continue
+                conn = (r.laddr, r.lport, r.raddr, r.rport)
+                alive.add(conn)
+                row = ROW(r.state, r.laddr, r.lport, r.raddr, r.rport, r.pid)
+                if conn not in self._enabled:
+                    if ip.SetPerTcpConnectionEStats(ctypes.byref(row), 1, ctypes.byref(on), 0, 1, 0) == 0:
+                        self._enabled.add(conn)
+                    continue
+                rod = ROD()
+                if ip.GetPerTcpConnectionEStats(ctypes.byref(row), 1, None, 0, 0, None, 0, 0,
+                                                ctypes.byref(rod), 0, ctypes.sizeof(rod)) == 0:
+                    now[(r.pid, conn)] = (rod.bytes_in, rod.bytes_out)
+            self._enabled &= alive
+            prev, pt = self._prev, self._t
+            self._prev, self._t = now, t
+            return net_rates(prev, now, max(t - pt, 0.5)) if pt else {}
+        except Exception:
+            self.ok = False
+            return {}
+
+
 def app_connections():
     """Open network connections per app (Windows doesn't expose per-app bandwidth without admin tracing)."""
     counts = {}

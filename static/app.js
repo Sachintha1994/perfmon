@@ -663,6 +663,8 @@ document.querySelectorAll("#sensSeg button").forEach(b => b.onclick = () => { se
   document.querySelectorAll("#sensSeg button").forEach(x => x.classList.toggle("on", x === b)); if (last?.temps) renderSensorSheet(last.temps); });
 $("sensSearch").oninput = e => { sensQuery = e.target.value; if (last?.temps) renderSensorSheet(last.temps); };
 
+// per-app speeds need PerfMon to run as administrator (see features.AppNet); otherwise connection counts
+const netCell = p => last?.app_net_ok && (p.net_rx || p.net_tx) ? `${fmtRate((p.net_rx || 0) + (p.net_tx || 0))} · ${p.conns || 0}` : (p.conns || "–");
 function renderProcs() {
   if (!last) return;
   let list = ({ cpu: last.procs_cpu, mem: last.procs_mem, io: last.procs_io, net: last.procs_net, gpu: last.procs_gpu })[procSort] || [];
@@ -674,7 +676,7 @@ function renderProcs() {
     <td class="n"><div class="bar-cell"><div class="b"><i style="width:${p.mem / maxMem * 100}%;background:var(--s3)"></i></div><span>${fmtBytes(p.mem)}</span></div></td>
     <td class="n">${p.gpu ? `<div class="bar-cell"><div class="b"><i style="width:${Math.min(100, p.gpu)}%;background:var(--s2)"></i></div><span>${p.gpu.toFixed(1)}%</span></div>` : `<span class="muted">–</span>`}</td>
     <td class="n muted" title="read ${fmtRate(p.io_r || 0)} · write ${fmtRate(p.io_w || 0)}">${io(p) ? fmtRate(io(p)) : "–"}</td>
-    <td class="n muted">${p.conns || "–"}</td>
+    <td class="n muted" title="${last.app_net_ok ? `download ${fmtRate(p.net_rx || 0)} · upload ${fmtRate(p.net_tx || 0)}` : ""}">${netCell(p)}</td>
     <td class="n act">${p.pid <= 4 ? "" : `<button class="small danger" onclick="endTask(${p.pid}, '${esc(cleanName(p.name)).replace(/'/g, "\\'")}')">End task</button>`}</td></tr>`).join("")
     || `<tr><td colspan="8" class="empty">${procSort === "gpu" ? (last.gpu_procs_ok === false ? "GPU usage per app isn't available on this PC (needs Windows 10 1709+ and a WDDM 2 graphics driver)" : "No app is using the GPU right now") : "No matching processes in the top 15"}</td></tr>`;
   $("navProcs").textContent = last.proc_count ?? "";
@@ -831,7 +833,7 @@ const pingChart = new LineChart($("cPing"), { series: [{ name: "Internet", color
 const VERDICT = { Good: "--good", Slow: "--warn", Unstable: "--serious", Offline: "--crit" };
 function renderNetLive(s) {   // the parts that come with every sample
   const appRow = (p, right) => `<div class="li">${avatar(p.name, p.icon)}<span class="grow ellip">${esc(cleanName(p.name))}</span><b>${right}</b></div>`;
-  $("netApps").innerHTML = (s.procs_net || []).slice(0, 8).map(p => appRow(p, `${p.conns}`)).join("") || `<div class="empty">No apps online</div>`;
+  $("netApps").innerHTML = (s.procs_net || []).slice(0, 8).map(p => appRow(p, s.app_net_ok ? `↓ ${fmtRate(p.net_rx || 0)} · ↑ ${fmtRate(p.net_tx || 0)}` : `${p.conns}`)).join("") || `<div class="empty">No apps online</div>`;
   $("ioApps").innerHTML = (s.procs_io || []).filter(p => p.io_r + p.io_w > 0).slice(0, 8)
     .map(p => appRow(p, `${fmtRate(p.io_r)} / ${fmtRate(p.io_w)}`)).join("") || `<div class="empty">Nothing reading or writing</div>`;
 }
