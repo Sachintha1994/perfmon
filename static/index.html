@@ -1647,7 +1647,7 @@ const METRICS = [
   ["cpu_multi_mbs", "CPU · all cores", "MB/s hashed", "Total power when every core works together"],
   ["mem_copy_gbs", "Memory speed", "GB/s copied", "How quickly data moves around in RAM"],
   ["disk_write_mbs", "Disk write", "MB/s", "Saving files, installing apps"],
-  ["disk_read_mbs", "Disk read", "MB/s", "May be boosted by Windows' file cache"],
+  ["disk_read_mbs", "Disk read", "MB/s", "Opening files and apps"],
 ];
 function renderSteps(st) {
   const idx = st.running ? STAGES.indexOf(st.stage) : (st.result ? STAGES.length : -1);
@@ -1662,7 +1662,7 @@ function renderResult(r, when) {
   $("benchMetrics").innerHTML = METRICS.map(([k, label, unit, note]) => {
     const v = r[k], w = Math.min(100, v / REF[k] * 100);
     return `<div class="bm"><div class="label">${label}</div><div class="v">${v.toLocaleString()} <small>${unit}</small></div>
-      <div class="meter"><i style="width:${w}%;background:linear-gradient(90deg,var(--acc-hi),var(--acc-a),var(--acc-lo))"></i></div><div class="note">${note}</div></div>`;
+      <div class="meter"><i style="width:${w}%;background:linear-gradient(90deg,var(--acc-hi),var(--acc-a),var(--acc-lo))"></i></div><div class="note">${k === "disk_read_mbs" && r.disk_read_cached !== false ? "May be boosted by Windows' file cache" : note}</div></div>`;
   }).join("");
 }
 async function loadBenchHistory() {
@@ -2106,10 +2106,10 @@ async function loadPeers() {
     const st = (k, v, c) => `<div class="stat"><div class="label">${k}</div><div class="v" ${c ? `style="color:var(${c})"` : ""}>${v}</div></div>`;
     return `<div class="card c4 peer">${head}<p class="muted" style="margin:-6px 0 12px">${esc(p.host)} · ${esc(p.cpu_name || "")}</p>
       <div class="stats">${st("CPU", p.cpu == null ? "–" : pct(p.cpu), level(p.cpu ?? 0)[1])}${st("Memory", p.mem == null ? "–" : pct(p.mem), memLevel(p.mem ?? 0)[1])}
-      ${st("CPU temp", fmtT(p.temp), p.temp != null ? tempLevel("cpu", p.temp)[1] : null)}${st("Health", p.health ?? "–")}</div>
+      ${st("CPU temp", fmtT(p.temp), p.temp != null ? tempLevel("cpu", p.temp)[1] : null)}${st("Health", p.health == null ? "–" : Math.round(p.health))}</div>
       <dl class="kv" style="grid-template-columns:110px 1fr">${kv([["Battery", p.battery ? `${Math.round(p.battery.percent)}% · ${p.battery.plugged ? "plugged in" : "on battery"}` : null],
         ["Running for", p.uptime ? fmtDur(p.uptime) : null], ["Drives", (p.disk || []).map(d => `${esc(d.mount)} ${Math.round(d.percent)}% full`).join(" · ")],
-        ["PerfMon", p.version]])}</dl><p class="note"><a href="${esc(p.url)}" target="_blank">Open its dashboard →</a></p></div>`;
+        ["PerfMon", p.version == null ? null : esc(p.version)]])}</dl><p class="note"><a href="${esc(p.url)}" target="_blank">Open its dashboard →</a></p></div>`;
   }).join("") || `<div class="card c12 empty">No other PCs yet.</div>`;
 }
 async function removePeer(i) { await post("/api/peers", { remove: i }); loadPeers(); }

@@ -443,7 +443,110 @@ class Alerts:
 # --------------------------------------------------------------------------- #
 # Network quality: Wi-Fi details + ping to the gateway and the internet
 # --------------------------------------------------------------------------- #
+_PHY = {4: "802.11a", 5: "802.11b", 6: "802.11g", 7: "802.11n", 8: "802.11ac", 9: "802.11ad",
+        10: "802.11ax", 11: "802.11be"}
+_AUTH = {1: "Open", 2: "Shared", 3: "WPA-Enterprise", 4: "WPA-Personal", 6: "WPA2-Enterprise",
+         7: "WPA2-Personal", 8: "WPA3-Enterprise", 9: "WPA3-Personal", 10: "OWE", 11: "WPA3-Enterprise"}
+
+
+def _wifi_wlanapi():
+    """Wi-Fi details from the Native Wifi API (wlanapi.dll). Unlike `netsh` output, this doesn't
+    depend on the Windows display language. Returns None if there's no Wi-Fi adapter or it fails."""
+    from ctypes import wintypes as wt
+
+    class GUID(ctypes.Structure):
+        _fields_ = [("a", wt.DWORD), ("b", wt.WORD), ("c", wt.WORD), ("d", ctypes.c_ubyte * 8)]
+
+    class IFACE(ctypes.Structure):
+        _fields_ = [("guid", GUID), ("desc", ctypes.c_wchar * 256), ("state", ctypes.c_int)]
+
+    class IFLIST(ctypes.Structure):
+        _fields_ = [("n", wt.DWORD), ("idx", wt.DWORD), ("items", IFACE * 64)]
+
+    class SSID(ctypes.Structure):
+        _fields_ = [("len", wt.ULONG), ("ssid", ctypes.c_ubyte * 32)]
+
+    class ASSOC(ctypes.Structure):
+        _fields_ = [("ssid", SSID), ("bss_type", ctypes.c_int), ("bssid", ctypes.c_ubyte * 6),
+                    ("phy", ctypes.c_int), ("phy_idx", wt.ULONG), ("quality", wt.ULONG),
+                    ("rx", wt.ULONG), ("tx", wt.ULONG)]
+
+    class SEC(ctypes.Structure):
+        _fields_ = [("enabled", wt.BOOL), ("onex", wt.BOOL), ("auth", ctypes.c_int), ("cipher", ctypes.c_int)]
+
+    class CONN(ctypes.Structure):
+        _fields_ = [("state", ctypes.c_int), ("mode", ctypes.c_int), ("profile", ctypes.c_wchar * 256),
+                    ("assoc", ASSOC), ("sec", SEC)]
+
+    api = ctypes.WinDLL("wlanapi")
+    api.WlanOpenHandle.argtypes = [wt.DWORD, ctypes.c_void_p, ctypes.POINTER(wt.DWORD), ctypes.POINTER(wt.HANDLE)]
+    api.WlanEnumInterfaces.argtypes = [wt.HANDLE, ctypes.c_void_p, ctypes.POINTER(ctypes.POINTER(IFLIST))]
+    api.WlanQueryInterface.argtypes = [wt.HANDLE, ctypes.POINTER(GUID), ctypes.c_int, ctypes.c_void_p,
+                                       ctypes.POINTER(wt.DWORD), ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p]
+    api.WlanFreeMemory.argtypes = [ctypes.c_void_p]
+    api.WlanCloseHandle.argtypes = [wt.HANDLE, ctypes.c_void_p]
+    ver, h = wt.DWORD(), wt.HANDLE()
+    if api.WlanOpenHandle(2, None, ctypes.byref(ver), ctypes.byref(h)):
+        return None
+    try:
+        lst = ctypes.POINTER(IFLIST)()
+        if api.WlanEnumInterfaces(h, None, ctypes.byref(lst)) or not lst:
+            return None
+        try:
+            ifaces = [lst.contents.items[i] for i in range(min(lst.contents.n, 64))]
+            if not ifaces:
+                return None
+            it = next((i for i in ifaces if i.state == 1), ifaces[0])  # 1 = connected
+            guid, desc = GUID.from_buffer_copy(it.guid), it.desc
+            res = {"connected": it.state == 1, "ssid": None, "signal": None, "rx_rate": None, "tx_rate": None,
+                   "band": None, "channel": None, "radio": None, "auth": None, "adapter": desc}
+            if not res["connected"]:
+                return res
+            size, ptr, phy = wt.DWORD(), ctypes.c_void_p(), None
+            if not api.WlanQueryInterface(h, ctypes.byref(guid), 7, None, ctypes.byref(size), ctypes.byref(ptr), None) and ptr:
+                try:
+                    c = CONN.from_address(ptr.value)
+                    a = c.assoc
+                    phy = a.phy
+                    res.update(ssid=bytes(a.ssid.ssid[:min(a.ssid.len, 32)]).decode("utf-8", "replace"),
+                               signal=float(a.quality), rx_rate=a.rx / 1000, tx_rate=a.tx / 1000,
+                               radio=_PHY.get(a.phy), auth=_AUTH.get(c.sec.auth))
+                finally:
+                    api.WlanFreeMemory(ptr)
+            ptr = ctypes.c_void_p()
+            if not api.WlanQueryInterface(h, ctypes.byref(guid), 8, None, ctypes.byref(size), ctypes.byref(ptr), None) and ptr:
+                try:
+                    ch = wt.ULONG.from_address(ptr.value).value
+                    res["channel"] = str(ch)
+                    # 6 GHz reuses 1-233, so only name the band when the channel number is unambiguous
+                    if phy not in (None, 10, 11) and 1 <= ch <= 14:
+                        res["band"] = "2.4 GHz"
+                    elif phy not in (None, 10, 11) and 36 <= ch <= 177:
+                        res["band"] = "5 GHz"
+                finally:
+                    api.WlanFreeMemory(ptr)
+            return res
+        finally:
+            api.WlanFreeMemory(lst)
+    finally:
+        api.WlanCloseHandle(h, None)
+
+
 def wifi_info():
+    """Wi-Fi details. The Native Wifi API works in every Windows language; `netsh` (English labels)
+    fills in what it can't name, such as the band on Wi-Fi 6E/7."""
+    try:
+        w = _wifi_wlanapi()
+    except Exception:
+        w = None
+    if w is not None:
+        if w["connected"] and not w["band"]:
+            w["band"] = (_wifi_netsh() or {}).get("band")
+        return w
+    return _wifi_netsh()
+
+
+def _wifi_netsh():
     out = run(["netsh", "wlan", "show", "interfaces"], 8)
     blocks, cur = [], {}
     for line in out.splitlines():
@@ -470,8 +573,18 @@ def wifi_info():
 
 
 def default_gateway():
-    gws = re.findall(r"Default Gateway[ .]*:\s*([0-9a-fA-F:.%]+)", run(["ipconfig"], 8))
-    gws += re.findall(r"^\s+([0-9a-fA-F:.%]+)\s*$", run(["ipconfig"], 8), re.M)
+    # `route print` lists routes as plain numbers whatever the Windows language: pick the
+    # default route (0.0.0.0/0) with the lowest metric. `ipconfig` (English labels) is the fallback.
+    best = None
+    for gw, metric in re.findall(r"^\s*0\.0\.0\.0\s+0\.0\.0\.0\s+(\d+\.\d+\.\d+\.\d+)\s+\S+\s+(\d+)\s*$",
+                                 run(["route", "print", "-4", "0.0.0.0"], 8), re.M):
+        if best is None or int(metric) < best[1]:
+            best = (gw, int(metric))
+    if best:
+        return best[0]
+    out = run(["ipconfig"], 8)
+    gws = re.findall(r"Default Gateway[ .]*:\s*([0-9a-fA-F:.%]+)", out)
+    gws += re.findall(r"^\s+([0-9a-fA-F:.%]+)\s*$", out, re.M)
     v4 = [g for g in gws if re.fullmatch(r"\d+\.\d+\.\d+\.\d+", g)]
     return (v4 or [g for g in gws if ":" in g] or [None])[0]
 
@@ -1229,10 +1342,35 @@ def normalize_peer_url(url):
     return f"{u.scheme}://{u.netloc}/api/peer?token={urllib.parse.quote(token)}", f"{u.scheme}://{u.netloc}/?token={urllib.parse.quote(token)}"
 
 
+def _peer_num(v):
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v else None
+
+
+def _peer_str(v, n=120):
+    return v[:n] if isinstance(v, str) else None
+
+
+def clean_peer(d):
+    """Keep only the fields the dashboard shows, with the right types. Another PC's reply is
+    untrusted: it must not be able to inject markup or replace our own name/url for it."""
+    d = d if isinstance(d, dict) else {}
+    b = d.get("battery")
+    return {
+        "host": _peer_str(d.get("host")), "cpu_name": _peer_str(d.get("cpu_name")),
+        "version": _peer_str(d.get("version"), 20),
+        "cpu": _peer_num(d.get("cpu")), "mem": _peer_num(d.get("mem")), "temp": _peer_num(d.get("temp")),
+        "uptime": _peer_num(d.get("uptime")), "health": _peer_num(d.get("health")),
+        "battery": {"percent": _peer_num(b.get("percent")), "plugged": b.get("plugged") is True}
+        if isinstance(b, dict) and _peer_num(b.get("percent")) is not None else None,
+        "disk": [{"mount": _peer_str(x.get("mount"), 40) or "?", "percent": _peer_num(x.get("percent")) or 0}
+                 for x in (d.get("disk") if isinstance(d.get("disk"), list) else [])[:3] if isinstance(x, dict)],
+    }
+
+
 def fetch_peer(api_url):
     try:
         with urllib.request.urlopen(api_url, timeout=4) as r:
-            return {"ok": True, **json.loads(r.read().decode("utf-8"))}
+            return {"ok": True, **clean_peer(json.loads(r.read(256 * 1024).decode("utf-8")))}
     except Exception as e:
         return {"ok": False, "error": e.__class__.__name__}
 
