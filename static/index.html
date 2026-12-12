@@ -167,9 +167,9 @@
         <div class="seg" id="procSeg"><button class="on" data-sort="cpu">By CPU</button><button data-sort="mem">By memory</button><button data-sort="io">By disk &amp; network I/O</button><button data-sort="net">Online</button><button data-sort="gpu">By GPU</button></div>
         <input type="search" id="procSearch" placeholder="Filter by name…">
       </div>
-      <table><thead><tr><th>Name</th><th class="n">PID</th><th class="n">CPU</th><th class="n">Memory</th><th class="n">GPU</th><th class="n">I/O</th><th class="n">Connections</th><th class="act"></th></tr></thead>
+      <table><thead><tr><th>Name</th><th class="n">PID</th><th class="n">CPU</th><th class="n">Memory</th><th class="n">GPU</th><th class="n">I/O</th><th class="n">Network</th><th class="act"></th></tr></thead>
         <tbody id="procs"></tbody></table>
-      <p class="note">I/O is the disk and network data each app reads and writes per second; Windows reports the two together per app. Connections counts the app's open internet connections. GPU is the app's busiest graphics engine (3D, video, copy…), like Task Manager.</p>
+      <p class="note">I/O is the disk and network data each app reads and writes per second; Windows reports the two together per app. Network shows the app's open internet connections, and its download + upload speed when PerfMon runs as administrator (Windows only gives per-app network speeds to admin apps; IPv4 TCP traffic). GPU is the app's busiest graphics engine (3D, video, copy…), like Task Manager.</p>
     </div>
   </section>
 
