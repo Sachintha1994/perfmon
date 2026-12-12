@@ -877,6 +877,7 @@ def current_health():
     return features.health_score(store.summary(24), latest_snap(), features._EV_CACHE["data"])
 
 
+_ASSETS = {"/app.css": "text/css; charset=utf-8", "/app.js": "text/javascript; charset=utf-8"}
 _HEAVY_KEYS = frozenset(("procs_cpu", "procs_mem", "procs_io", "procs_net", "procs_gpu", "alerts"))
 
 
@@ -952,7 +953,7 @@ class Handler(BaseHTTPRequestHandler):
             if not features.token_ok(token, settings.get("remote", "token")):
                 return self.send_error(403, "Open the link shown in PerfMon's Settings on the other PC.")
             if path not in ("/", "/index.html", "/stream", "/api/info", "/api/history", "/api/peer",
-                            "/api/summary", "/api/heatmap", "/api/settings", "/api/battery") and not path.startswith(("/api/icon/", "/fonts/")):
+                            "/api/summary", "/api/heatmap", "/api/settings", "/api/battery", *_ASSETS) and not path.startswith(("/api/icon/", "/fonts/")):
                 return self.send_error(403)
         if path in ("/", "/index.html"):
             body = (STATIC / "index.html").read_bytes()
@@ -961,6 +962,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             if self.remote and q.get("token"):
                 self.send_header("Set-Cookie", f"pmtoken={q['token'][0]}; HttpOnly; SameSite=Strict; Path=/")
+            self.end_headers()
+            self.wfile.write(body)
+        elif path in _ASSETS:
+            body = (STATIC / path[1:]).read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", _ASSETS[path])
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-cache")  # revalidate, so an update never mixes old and new files
             self.end_headers()
             self.wfile.write(body)
         elif path.startswith("/fonts/") and re.fullmatch(r"/fonts/[A-Za-z0-9-]+\.woff2", path):

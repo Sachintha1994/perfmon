@@ -118,3 +118,13 @@ def test_remote_view_needs_token_and_is_read_only(live, tmp_path):
         assert req(port, "POST", "/api/settings", {"X-PerfMon": "1"}, "{}")[0] == 403
     finally:
         srv.shutdown()
+
+
+def test_serves_split_ui_assets(live):
+    status, _, page = req(live, "GET", "/", cookie())
+    assert status == 200 and b'href="/app.css"' in page and b'src="/app.js"' in page
+    for path, ctype in (("/app.css", "text/css"), ("/app.js", "text/javascript")):
+        status, headers, body = req(live, "GET", path, cookie())
+        assert status == 200 and headers["Content-Type"].startswith(ctype) and body
+    assert req(live, "GET", "/app.js")[0] == 403          # still needs the session
+    assert req(live, "GET", "/server.py", cookie())[0] == 404
