@@ -32,7 +32,7 @@ import psutil
 import features
 
 APP_NAME = "PerfMon"
-APP_VERSION = "1.5.3"
+APP_VERSION = "1.5.4"
 HOST, PORT = "127.0.0.1", 8765
 INTERVAL = 1.0          # seconds between samples
 HISTORY = 300           # samples kept for the graphs (5 minutes)
