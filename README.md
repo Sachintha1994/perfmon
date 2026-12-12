@@ -135,6 +135,15 @@ Options:
 
 The dashboard is served on `http://127.0.0.1:8765` (or a free port if 8765 is taken). It only listens on localhost.
 
+## Tests
+
+```bat
+pip install -r requirements.txt -r requirements-dev.txt
+python -m pytest
+```
+
+GitHub Actions runs the lint and tests on every push and pull request (Windows runner), and on `main` and version tags also builds the app and installer and attaches the **unsigned** installer to the run. Release signing still happens offline with `packaging\sign_release.py`.
+
 ## Build the installer
 
 ```bat
