@@ -343,7 +343,7 @@ function render(s) {
   } else if (s.partitions && s.partitions.length) {
     const d = s.partitions[0]; [l, c, g] = level(d.percent);
     $("gThird").querySelector(".label").textContent = `Drive ${d.mount.replace(/\\$/, "")}`;
-    gauges.third.set(d.percent, { big: `${fmtBytes(d.total - d.used)} free`, sub: `of ${fmtBytes(d.total)}`, badge: d.percent >= 75 ? "Getting full" : "Plenty of space", color: c, grad: g });
+    gauges.third.set(d.percent, { big: `${fmtBytes(d.total - d.used)} free`, sub: `of ${fmtBytes(d.total)}`, badge: d.percent >= 75 ? "Getting full" : "Plenty free", color: c, grad: g });
   }
   if (s.battery) {
     const b = s.battery, low = b.percent < 20;
@@ -371,6 +371,9 @@ function render(s) {
   countTo($("sCpuPeak"), Math.max(...cpuVals));
   countTo($("sCpuFreq"), s.freq ? s.freq / 1000 : null, v => `${v.toFixed(2)} GHz`);
   countTo($("sRam"), s.mem.percent); countTo($("sSwap"), s.swap.percent);
+  // sidebar live meters (visible on every page)
+  const sm = (k, v) => { $("sm" + k).style.width = v == null ? "0" : Math.min(100, v) + "%"; $("sm" + k + "V").textContent = v == null ? "–" : pct(v); };
+  sm("Cpu", s.cpu); sm("Mem", s.mem.percent); sm("Disk", s.partitions?.[0]?.percent);
   countTo($("sRead"), s.disk_io.read, fmtRate); countTo($("sWrite"), s.disk_io.write, fmtRate);
   countTo($("sRx"), s.net.rx, fmtRate); countTo($("sTx"), s.net.tx, fmtRate);
 
