@@ -37,7 +37,7 @@
 - **Remote view & other PCs** — optionally view this PC's dashboard from a phone or another PC on your network (read-only, link with a secret token), and watch several PCs from one dashboard.
 - **Benchmark** — a ~20 second test of single-core CPU, multi-core CPU, memory bandwidth and disk read/write speed, producing an overall score. Results are saved so you can track scores over time.
 - **Built-in updates** — PerfMon tells you when a new version is out and can download, verify and install it for you ([details](#updating)).
-- **Settings** — °C / °F, refresh rate (1, 2 or 5 s), history length, alert limits, tray behaviour. Dark and light themes.
+- **Settings** — °C / °F, refresh rate (1, 2 or 5 s), history length, alert limits, tray behaviour. Four styles (Aurora, Fluent, Neon, Ember), each in dark and light.
 
 ### Screenshots
 
@@ -49,6 +49,25 @@
   <tr>
     <td><img src="docs/network.png" alt="Network page: Wi-Fi signal and details, ping chart to the router and internet, speed test history with automatic tests, apps using the internet"><br><sub><b>Network</b> · Wi-Fi, ping, speed test history, apps online</sub></td>
     <td><img src="docs/tools.png" alt="Tools page: cleanup with sizes per category, power plan switcher, export buttons and the stress test"><br><sub><b>Tools</b> · cleanup, power plans, stress test, export</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/processes.png" alt="Processes page: top apps sorted by CPU with memory, GPU, disk and network I/O columns, sort tabs and a name filter"><br><sub><b>Processes</b> · top apps by CPU, memory, GPU, I/O, network</sub></td>
+    <td><img src="docs/settings.png" alt="Settings page: style picker with Aurora, Fluent, Neon and Ember, dark/light switch, general options and alert limits"><br><sub><b>Settings</b> · styles, refresh rate, history, alert limits</sub></td>
+  </tr>
+</table>
+
+### Styles
+
+Pick a style under **Settings → Appearance**. Aurora is the default; every style has a dark and a light theme.
+
+<table>
+  <tr>
+    <td><img src="docs/style-aurora-light.png" alt="Overview page in the Aurora style, light theme"><br><sub><b>Aurora</b> · light theme</sub></td>
+    <td><img src="docs/style-fluent.png" alt="Overview page in the Fluent style: calm Windows 11 grey and blue"><br><sub><b>Fluent</b> · calm Windows 11 grey and blue</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/style-neon.png" alt="Overview page in the Neon style: black with electric green glow"><br><sub><b>Neon</b> · black with electric green</sub></td>
+    <td><img src="docs/style-ember.png" alt="Overview page in the Ember style: the classic graphite and orange"><br><sub><b>Ember</b> · the classic graphite and orange</sub></td>
   </tr>
 </table>
 
