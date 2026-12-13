@@ -1413,7 +1413,10 @@ async function askSend(q) {
   ASK.msgs.push({ role: "user", content: q });
   askBubble("user", `<p>${esc(q)}</p>`);
   const out = askBubble("bot", "");
-  const steps = [], stepsHtml = () => steps.map(s => `<div class="ask-step">✓ ${esc(s)}</div>`).join("");
+  let facts = [];
+  // the key numbers PerfMon worked out itself, shown above the model's answer
+  const steps = [], stepsHtml = () => steps.map(s => `<div class="ask-step">✓ ${esc(s)}</div>`).join("") +
+    (facts.length ? `<ul class="ask-facts">${facts.map(f => `<li>${esc(f)}</li>`).join("")}</ul>` : "");
   let text = "", final = null;
   ASK.busy = true; ASK.abort = new AbortController();
   $("askSend").hidden = true; $("askStop").hidden = false;
@@ -1429,6 +1432,7 @@ async function askSend(q) {
   try {
     await askStream("/api/ask", { messages: ASK.msgs }, ev => {
       if (ev.type === "tool") { text = ""; steps.push(TOOL_LABEL[ev.name] || ev.name); paint("Thinking…"); }
+      else if (ev.type === "facts") { facts = ev.items; paint("Thinking…"); }
       else if (ev.type === "token") { text += ev.text; paint("Writing…"); }
       else if (ev.type === "reset") { text = ""; paint("Thinking…"); }
       else if (ev.type === "done") { final = ev.text || text; text = final; paint(); }
