@@ -258,6 +258,8 @@ perfmon/
 
 ## Changelog
 
+**1.6.0** — New: **Ask PerfMon**, a chat on the Insights menu where you ask about your PC in plain words ("Why is my PC slow right now?", "What used the most memory yesterday?") and an AI model running on your own PC with Ollama (free, open source) answers from PerfMon's live readings, history, health score, crash log, startup apps and drives. Nothing leaves the computer, and it can only look: it never closes apps or changes settings. PerfMon helps with the one-time setup and downloads the model for you; on PCs without a graphics card pick a faster model (qwen3:1.7b or llama3.2:3b). The Windows title bar now matches the current style and Dark/Light mode instead of staying white. README refreshed with screenshots of the Aurora look.
+
 **1.5.4** — UI polish: the CPU chart sits higher on the Overview page, live CPU/RAM meters in the sidebar, and a quieter process table with End task shown on hover. Accessibility: the navigation works with the keyboard, focus is clearly visible, and faint text is easier to read.
 
 **1.5.3** — New look: the Aurora style is now the default, with Fluent, Neon and the original Ember style to pick from in Settings → Appearance. Fix: ending PerfMon from Task Manager (also when it runs as administrator or is hidden in the tray) no longer shows a .NET "InsufficientExecutionStackException" error; PerfMon now closes cleanly.
