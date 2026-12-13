@@ -1,7 +1,7 @@
 // ================= helpers =================
 const $ = id => document.getElementById(id);
 // apply the saved style before anything reads colours (see "appearance" below)
-const SKINS = ["aurora", "fluent", "neon", "ember"], DEFAULT_SKIN = "aurora";
+const SKINS = ["lumen", "aurora", "fluent", "neon", "ember"], DEFAULT_SKIN = "lumen";
 document.documentElement.dataset.skin = SKINS.includes(localStorage.perfmonSkin) ? localStorage.perfmonSkin : DEFAULT_SKIN;
 if (localStorage.perfmonTheme) document.documentElement.dataset.theme = localStorage.perfmonTheme;
 const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
@@ -42,7 +42,8 @@ const level = p => p >= 90 ? ["Critical", "--crit", "gCrit"] : p >= 75 ? ["High"
                  : p >= 50 ? ["Moderate", "--warn", "gAcc"] : ["Normal", "--good", "gAcc"];
 
 // ================= motion =================
-const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
+// let: lumen.js also turns motion off when the user switches Animations off in Settings
+let REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const easeOut = t => 1 - Math.pow(1 - t, 3);
 // Count-up numbers: countTo(el, value, fmt) tweens from what's on screen to the new value.
 // One shared rAF loop drives every tween; elements on hidden pages are set straight away.
