@@ -746,13 +746,16 @@ $("pauseBtn").onclick = () => { paused = !paused; $("pauseBtn").querySelector("s
 const syncLook = () => { const r = document.documentElement.dataset;
   document.querySelectorAll("#setTheme button").forEach(b => b.classList.toggle("on", b.dataset.v === r.theme));
   document.querySelectorAll("#setSkin .skin").forEach(b => { const on = b.dataset.v === r.skin; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); }); };
-const setTheme = t => { document.documentElement.dataset.theme = t; localStorage.perfmonTheme = t; syncLook(); redrawAll(); };
+// colour the native Windows title bar to match (no-op in a browser tab)
+const syncTitleBar = () => post("/api/titlebar", { bg: css("--bg"), fg: css("--ink"),
+  dark: document.documentElement.dataset.theme !== "light" }).catch(() => {});
+const setTheme = t => { document.documentElement.dataset.theme = t; localStorage.perfmonTheme = t; syncLook(); syncTitleBar(); redrawAll(); };
 const setSkin = s => { if (!SKINS.includes(s)) s = DEFAULT_SKIN;
-  document.documentElement.dataset.skin = s; localStorage.perfmonSkin = s; syncLook(); redrawAll(); };
+  document.documentElement.dataset.skin = s; localStorage.perfmonSkin = s; syncLook(); syncTitleBar(); redrawAll(); };
 $("themeBtn").onclick = () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
 document.querySelectorAll("#setTheme button").forEach(b => b.onclick = () => setTheme(b.dataset.v));
 document.querySelectorAll("#setSkin .skin").forEach(b => b.onclick = () => setSkin(b.dataset.v));
-syncLook();
+syncLook(); syncTitleBar();
 
 // ================= benchmark =================
 const STAGES = ["CPU single-core", "CPU multi-core", "Memory bandwidth", "Disk write", "Disk read"];
