@@ -1416,14 +1416,14 @@ async function askSend(q) {
   let facts = [];
   // the key numbers PerfMon worked out itself, shown above the model's answer
   const steps = [], stepsHtml = () => steps.map(s => `<div class="ask-step">✓ ${esc(s)}</div>`).join("") +
-    (facts.length ? `<ul class="ask-facts">${facts.map(f => `<li>${esc(f)}</li>`).join("")}</ul>` : "");
+    (facts.length ? `<div class="ask-facts-h">From PerfMon's data (exact)</div><ul class="ask-facts">${facts.map(f => `<li>${esc(f)}</li>`).join("")}</ul>` : "");
   let text = "", final = null;
   ASK.busy = true; ASK.abort = new AbortController();
   $("askSend").hidden = true; $("askStop").hidden = false;
   // an elapsed-time counter: on a PC without a graphics card an answer can take a few minutes
   const t0 = Date.now(), clock = () => { const s = Math.floor((Date.now() - t0) / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
   const slowNote = () => Date.now() - t0 > 45000 ? `<div class="ask-slow">Still working. Without a graphics card the AI runs on the processor, so an answer can take a few minutes. A smaller model (top right) is faster.</div>` : "";
-  const paint = live => { out.innerHTML = stepsHtml() + (text ? askMd(text) : "") +
+  const paint = live => { out.innerHTML = stepsHtml() + (text ? (facts.length ? `<div class="ask-facts-h">AI summary (can be wrong)</div>` : "") + askMd(text) : "") +
     (live ? `<div class="ask-steps-live"><span class="ask-dots"><i></i><i></i><i></i></span><span>${esc(live)}</span><span class="ask-time">${clock()}</span></div>${slowNote()}` : "");
     $("askLog").scrollTop = $("askLog").scrollHeight; };
   paint("Thinking…");
