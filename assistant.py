@@ -24,6 +24,8 @@ NUM_CTX = 8192           # Ollama's default 4096 overflows once two or three too
 NUM_PREDICT = 800        # cap on one answer, so a rambling model can't keep a CPU-only PC busy for long
 # Ollama's own processes: when the model is running they are the busiest apps, and that's expected
 AI_PROCESSES = {"ollama.exe", "ollama app.exe", "llama-server.exe", "ollama_llama_server.exe", "ollama"}
+# PerfMon itself and the sensor reader it starts: closing them only stops the monitoring
+OWN_PROCESSES = {"perfmon.exe", "librehardwaremonitor.exe"}
 _NO_THINK_FLAG = set()   # models whose Ollama refused the "think" option
 MAX_HISTORY = 12         # earlier chat messages kept for context
 MAX_TOOL_CHARS = 6000    # cap on what one tool result adds to the prompt
@@ -182,6 +184,8 @@ def _app(p, *keys):
     name = p.get("name") or "?"
     if name.lower() in AI_PROCESSES:
         name += " (the AI model answering this question - expected, not a problem)"
+    elif name.lower() in OWN_PROCESSES:
+        name += " (part of PerfMon - don't close it)"
     out = {"name": name, "pid": p.get("pid")}
     for k in keys:
         if k == "mem":
@@ -266,7 +270,7 @@ class Tools:
         start = max(0.25, min(float(hours_ago_start), 24 * 30))
         end = max(0.0, min(float(hours_ago_end or 0), start - 0.25))
         now = time.time()
-        s = self.ctx["store"].summary(start, until=now - end * 3600)
+        s = self.ctx["store"].summary(start - end, until=now - end * 3600)
         if not s["samples"]:
             return {"note": "no history saved for that period (PerfMon wasn't running)"}
         fmt = lambda t: time.strftime("%a %d %b %H:%M", time.localtime(t))
@@ -279,9 +283,9 @@ class Tools:
             "throttled_minutes": s["throttle_mins"], "cpu_over_90_minutes": s["cpu_busy_mins"],
             "memory_over_90_minutes": s["mem_full_mins"], "ping_avg_ms": _round(s["ping_avg"]),
             "downloaded_gb": _gb(s["net_rx"]), "uploaded_gb": _gb(s["net_tx"]),
-            "hungriest_apps": [{"name": a["name"], "avg_cpu_pct": _round(a["cpu"]),
-                                "peak_memory_mb": _mb(a["mem"])} for a in s["apps"]],
-            "apps_note": "apps are the top CPU users each minute; peak_memory_mb is their highest memory then",
+            "most_cpu_apps": [{"name": a["name"], "avg_cpu_pct": _round(a["cpu"])} for a in s["apps"][:5]],
+            "most_memory_apps": [{"name": a["name"], "peak_memory_mb": _mb(a["mem"])}
+                                 for a in sorted(s["apps"], key=lambda a: -(a["mem"] or 0))[:5]],
             "alerts": [{"when": fmt(e["t"]), "kind": e["kind"], "text": e["text"]} for e in s["events"][:15]],
         }
 
@@ -291,7 +295,12 @@ class Tools:
     def t_get_crashes(self):
         ev = self.ctx["events"]() or {}
         fmt = lambda t: time.strftime("%d %b %H:%M", time.localtime(t))
+        crashes = ev.get("app_crashes", [])
+        sys_ev = ev.get("events", [])
         return {
+            "summary": (f"{len(sys_ev)} system crash(es) or unexpected shutdown(s) and {len(crashes)} app(s) that "
+                        f"crashed or froze in the last 30 days" if sys_ev or crashes else
+                        "no crashes in the last 30 days"),
             "system_events": [{"when": fmt(e["t"]), "kind": e["kind"], "text": e["text"]}
                               for e in ev.get("events", [])[:15]],
             "app_crashes": [{"app": a["name"], "kind": a["kind"], "count": a["count"], "last": fmt(a["last"])}
@@ -397,7 +406,9 @@ def build_prompt(question, data, info):
         elif name == "get_top_apps":
             label = f"busiest apps by {args.get('resource')}"
         parts.append(f"[{label}]\n" + json.dumps(result, default=str, separators=(",", ":"))[:MAX_TOOL_CHARS])
-    lang = "Sinhala (සිංහල)" if _SINHALA.search(question) else "the same language as the question"
+    # small local models write broken Sinhala, so a Sinhala question gets a plain English answer
+    lang = ("simple English (the question is in Sinhala; first restate it in English in a few words)"
+            if _SINHALA.search(question) else "the same language as the question")
     parts.append(f"Question: {question}\nAnswer in {lang}.")
     return "\n\n".join(parts)
 

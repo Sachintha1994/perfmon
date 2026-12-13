@@ -66,8 +66,8 @@ def test_history_tool_passes_a_bounded_window():
     store = FakeStore()
     r = tools(store=store).run("get_history", {"hours_ago_start": 48, "hours_ago_end": 24})
     hours, until = store.calls[0]
-    assert hours == 48 and abs(until - (time.time() - 24 * 3600)) < 5
-    assert r["hungriest_apps"][0] == {"name": "Teams.exe", "avg_cpu_pct": 12.3, "peak_memory_mb": 900}
+    assert hours == 24 and abs(until - (time.time() - 24 * 3600)) < 5
+    assert r["most_memory_apps"][0] == {"name": "Teams.exe", "peak_memory_mb": 900}
     tools(store=store).run("get_history", {"hours_ago_start": 99999})
     assert store.calls[-1][0] == 24 * 30
 
@@ -126,10 +126,10 @@ def test_history_window_for_yesterday_and_last_days():
     assert assistant._window("cpu in the last 3 days")[:2] == (72, 0)
 
 
-def test_sinhala_question_asks_for_a_sinhala_answer():
+def test_sinhala_question_gets_a_plain_english_answer():
     chat, seen = fake_chat([("ok", [])])
     list(assistant.ask("m", [{"role": "user", "content": "මගේ PC එක රත් වෙලාද?"}], tools(), {}, chat=chat))
-    assert seen[0][0][-1]["content"].endswith("Answer in Sinhala (සිංහල).")
+    assert "Answer in simple English (the question is in Sinhala" in seen[0][0][-1]["content"]
 
 
 def test_cancel_shuts_watched_connections():
