@@ -166,3 +166,20 @@ def test_quit_from_close_event_leaves_closing_window_alone(monkeypatch):
     monkeypatch.setattr(server.os, "_exit", lambda code: None)
     server.quit_app(from_close_event=True)
     assert destroyed == []
+
+
+def test_ask_streams_events_and_needs_header(live, monkeypatch):
+    import assistant
+
+    def fake_ask(model, messages, tools, info):
+        assert messages == [{"role": "user", "content": "hi"}] and model == assistant.DEFAULT_MODEL
+        yield {"type": "tool", "name": "get_live_status"}
+        yield {"type": "done", "text": "All good"}
+    monkeypatch.setattr(assistant, "ask", fake_ask)
+    monkeypatch.setattr(server, "system_info", lambda: {})
+    body = json.dumps({"messages": [{"role": "user", "content": "hi"}]})
+    assert req(live, "POST", "/api/ask", cookie(), body)[0] == 403
+    status, headers, data = req(live, "POST", "/api/ask", {**cookie(), "X-PerfMon": "1"}, body)
+    assert status == 200 and headers["Content-Type"] == "application/x-ndjson"
+    assert [json.loads(x) for x in data.splitlines()] == [{"type": "tool", "name": "get_live_status"},
+                                                          {"type": "done", "text": "All good"}]
