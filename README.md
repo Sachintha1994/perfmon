@@ -6,7 +6,8 @@
 
 <p align="center">
   A live performance monitor and benchmark for Windows laptops and PCs —<br>
-  real-time graphs for CPU, memory, disk, network, battery and temperatures in a clean desktop app.
+  real-time graphs for CPU, memory, disk, network, battery and temperatures in a clean desktop app,<br>
+  with four looks to pick from (Aurora, Fluent, Neon, Ember), each in dark and light.
 </p>
 
 <p align="center">
@@ -16,16 +17,16 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshot.png" alt="PerfMon overview: what is slowing the PC, CPU, memory, drive and battery gauges, live download and upload in Mbps, internet speed test, CPU usage bars and per-core load" width="900">
+  <img src="docs/screenshot.png" alt="PerfMon Overview in the Aurora style: what is slowing the PC, CPU, memory, drive and battery gauges, the live CPU usage chart with per-core load, and the sidebar with live CPU, memory and drive meters" width="900">
 </p>
 
 ## Features
 
-- **Live dashboard (1-second refresh)** — animated ring gauges for CPU, memory, system drive and battery, with a health badge that tells you at a glance whether the machine is running smoothly or under load.
+- **Live dashboard (1-second refresh)** — a **"What's slowing my PC?"** card that names the biggest cause (and can end the app), animated ring gauges for CPU, memory, system drive and battery, the CPU chart and per-core load right below them, live download/upload in Mbps and an internet speed test, with a health badge that tells you at a glance whether the machine is running smoothly or under load. Live CPU, memory and drive meters stay visible in the sidebar on every page.
 - **Live graphs (last 5 minutes)** — CPU usage (with average, peak and clock speed), RAM and page file, disk read/write, and network download/upload. Hover any graph for exact values at that moment.
 - **Per-core load** — a fill bar for every logical processor.
 - **Temperatures** — CPU package, every P-/E-core, SSD (with its warning/critical limits) and GPU, with a live chart, peak values, a Thermals page listing every sensor, and Normal / Warm / Hot / Critical status. Works out of the box with the installer ([details](#temperature-monitoring)).
-- **Processes** — the top 15 apps by CPU, memory, **GPU**, disk & network I/O or open connections (plus download/upload speed per app when run as administrator), with a name filter and **End task**.
+- **Processes** — the top 15 apps by CPU, memory, **GPU**, disk & network I/O or open connections (plus download/upload speed per app when run as administrator), with a name filter and **End task** (shown when you hover a row, so the table stays calm).
 - **Hardware** — GPU load, clocks, memory, temperature and power for Intel, AMD and NVIDIA; live power draw (CPU package, whole platform, graphics, battery); battery health (capacity left vs. new, wear); **CPU throttling detection**; fan speeds and voltages where the PC reports them.
 - **Storage** — used / free space for every drive, plus **drive health**: life left, temperature, power-on hours, data written, spare blocks, with a Good / Fair / Critical rating.
 - **Network** — Wi-Fi signal, speed, band and security; ping, packet loss and jitter to your router and the internet; which apps are online.
@@ -37,11 +38,36 @@
 - **Remote view & other PCs** — optionally view this PC's dashboard from a phone or another PC on your network (read-only, link with a secret token), and watch several PCs from one dashboard.
 - **Benchmark** — a ~20 second test of single-core CPU, multi-core CPU, memory bandwidth and disk read/write speed, producing an overall score. Results are saved so you can track scores over time.
 - **Built-in updates** — PerfMon tells you when a new version is out and can download, verify and install it for you ([details](#updating)).
-- **Settings** — °C / °F, refresh rate (1, 2 or 5 s), history length, alert limits, tray behaviour. Dark and light themes.
+- **Four styles, dark and light** — pick a look under **Settings → Appearance**: **Aurora** (frosted glass, cyan to violet; the default), **Fluent** (calm Windows 11 grey and blue), **Neon** (black with an electric green glow) or **Ember** (the classic graphite and orange). Every style has a dark and a light theme (the **Theme** button at the bottom of the sidebar). Your choice is remembered on this PC.
+- **Keyboard friendly** — the sidebar navigation works with Tab and Enter, focus is always clearly visible, and small text meets contrast guidelines.
+- **Settings** — °C / °F, refresh rate (1, 2 or 5 s), history length, alert limits, tray behaviour, appearance.
+
+### Styles
+
+<table>
+  <tr>
+    <td><img src="docs/style-fluent.png" alt="Overview page in the Fluent style: Windows 11 grey and blue"><br><sub><b>Fluent</b> · calm Windows 11 grey and blue</sub></td>
+    <td><img src="docs/style-neon.png" alt="Overview page in the Neon style: black with electric green accents"><br><sub><b>Neon</b> · black with an electric green glow</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/style-ember.png" alt="Overview page in the Ember style: graphite and orange"><br><sub><b>Ember</b> · the classic graphite and orange</sub></td>
+    <td><img src="docs/style-aurora-light.png" alt="Overview page in the Aurora style with the light theme"><br><sub><b>Aurora, light theme</b> · every style also comes in light</sub></td>
+  </tr>
+</table>
+
+Switch styles under **Settings → Appearance**:
+
+<p align="center">
+  <img src="docs/settings.png" alt="Settings page with the Appearance card: Aurora, Fluent, Neon and Ember style tiles, plus units, refresh rate and alert limits" width="900">
+</p>
 
 ### Screenshots
 
 <table>
+  <tr>
+    <td><img src="docs/processes.png" alt="Processes page: top apps sorted by CPU, memory, GPU, disk or network, with app icons, a name filter and End task on hover"><br><sub><b>Processes</b> · top apps by CPU, memory, GPU, disk, network</sub></td>
+    <td><img src="docs/thermals.png" alt="Thermals page: thermal status verdict, CPU, SSD and hottest-core gauges, temperature history and per-core tiles"><br><sub><b>Thermals</b> · CPU, core, SSD and GPU temperatures</sub></td>
+  </tr>
   <tr>
     <td><img src="docs/hardware.png" alt="Hardware page: GPU load and memory, live power draw chart, battery health, CPU throttling status, fans and voltages"><br><sub><b>Hardware</b> · GPU, power draw, battery health, throttling</sub></td>
     <td><img src="docs/history.png" alt="History page: health score with tips, 24-hour summary, activity-by-hour heatmap, CPU and memory chart"><br><sub><b>History</b> · health score, activity heatmap, long-term charts</sub></td>
