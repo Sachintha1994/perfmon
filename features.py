@@ -74,6 +74,7 @@ DEFAULTS = {
     "speedtest_auto": 0,          # hours between automatic speed tests: 0 (off), 6 or 24
     "remote": {"enabled": False, "port": 8766, "token": ""},
     "peers": [],                  # [{"name", "url"}] other PCs running PerfMon remote view
+    "assistant": {"model": "qwen3:4b"},  # Ask PerfMon: the local Ollama model to use
 }
 
 
@@ -139,6 +140,9 @@ class Settings:
             if r.get("new_token") is True:
                 cr["token"] = secrets.token_urlsafe(18)
             clean["remote"] = cr
+        a = patch.get("assistant")
+        if isinstance(a, dict) and isinstance(a.get("model"), str) and re.fullmatch(r"[\w.\-:/]{1,80}", a["model"]):
+            clean["assistant"] = {"model": a["model"]}
         with self.lock:
             self._merge(self.data, clean)
             self.save()
@@ -304,20 +308,23 @@ class History:
         return {"days": days, "cells": [{"d": r[0], "h": r[1], "cpu": r[2], "mem": r[3], "mins": round(r[4] * 10 / 60)}
                                         for r in rows]}
 
-    def summary(self, hours):
-        since = time.time() - hours * 3600
+    def summary(self, hours, until=None):
+        """Averages, peaks, top apps and events for the `hours` before `until` (default: now)."""
+        until = time.time() if until is None else until
+        since = until - hours * 3600
         with self.lock:
             r = self.db.execute(
                 "SELECT COUNT(*), AVG(cpu), MAX(cpu), AVG(mem), MAX(mem), MAX(cpu_temp), AVG(cpu_temp), "
                 "SUM(throttle), SUM(CASE WHEN cpu >= 90 THEN 1 ELSE 0 END), "
                 "SUM(CASE WHEN mem >= 90 THEN 1 ELSE 0 END), MAX(gpu_temp), MAX(disk_temp), "
-                "AVG(ping), SUM(net_rx), SUM(net_tx), MIN(t) FROM samples WHERE t >= ?", (since,)).fetchone()
+                "AVG(ping), SUM(net_rx), SUM(net_tx), MIN(t) FROM samples WHERE t >= ? AND t <= ?",
+                (since, until)).fetchone()
             apps = self.db.execute(
-                "SELECT name, AVG(cpu) * COUNT(*) / (SELECT MAX(1, COUNT(DISTINCT t)) FROM apps WHERE t >= ?), "
-                "MAX(mem) FROM apps WHERE t >= ? GROUP BY name ORDER BY 2 DESC LIMIT 8",
-                (since, since)).fetchall()
-            events = self.db.execute("SELECT t, kind, text FROM events WHERE t >= ? ORDER BY t DESC LIMIT 50",
-                                     (since,)).fetchall()
+                "SELECT name, AVG(cpu) * COUNT(*) / (SELECT MAX(1, COUNT(DISTINCT t)) FROM apps WHERE t >= ? AND t <= ?), "
+                "MAX(mem) FROM apps WHERE t >= ? AND t <= ? GROUP BY name ORDER BY 2 DESC LIMIT 8",
+                (since, until, since, until)).fetchall()
+            events = self.db.execute("SELECT t, kind, text FROM events WHERE t >= ? AND t <= ? ORDER BY t DESC LIMIT 50",
+                                     (since, until)).fetchall()
         n = r[0] or 0
         mins = lambda k: round((k or 0) * 10 / 60)  # rows are 10 s apart
         return {

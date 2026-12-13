@@ -1322,3 +1322,121 @@ function onPage(page) {
   if (!info.remote) { renderSteps({}); pollBench(); loadBenchHistory(); pollSpeedTest(); }
   go(location.hash.slice(1) || "overview");
 })();
+
+// ================= Ask PerfMon (local AI chat via Ollama) =================
+const ASK = { msgs: [], busy: false, abort: null, status: null };
+const TOOL_LABEL = { get_live_status: "Checking live readings", get_top_apps: "Looking at the busiest apps",
+  get_history: "Reading history", get_health: "Checking the health score", get_crashes: "Reading the Windows event log",
+  get_startup_apps: "Looking at startup apps", get_storage: "Checking drives" };
+// tiny, safe markdown: escape everything first, then bold, inline code and bullet/numbered lists
+function askMd(text) {
+  const inline = t => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>");
+  let html = "", list = null;
+  text = String(text).replace(/<think>[\s\S]*?(<\/think>|$)/g, "");  // older Ollama: a reasoning model's notes
+  for (const raw of text.split("\n")) {
+    const line = raw.trim(), m = line.match(/^(?:[-*•]|(\d+)[.)])\s+(.*)$/);
+    const want = m ? (m[1] ? "ol" : "ul") : null;
+    if (list && want !== list) { html += `</${list}>`; list = null; }
+    if (m) { if (!list) { html += `<${want}>`; list = want; } html += `<li>${inline(m[2])}</li>`; }
+    else if (line.match(/^#{1,4}\s+/)) html += `<p><b>${inline(line.replace(/^#+\s+/, ""))}</b></p>`;
+    else if (line) html += `<p>${inline(line)}</p>`;
+  }
+  return html + (list ? `</${list}>` : "");
+}
+function askBubble(role, html) {
+  $("askHello").hidden = true;
+  const el = document.createElement("div");
+  el.className = `ask-msg ${role}`; el.innerHTML = html;
+  $("askLog").appendChild(el); $("askLog").scrollTop = $("askLog").scrollHeight;
+  return el;
+}
+async function askStatus() {
+  let st; try { st = await getJ("/api/ask/status"); } catch { return; }
+  ASK.status = st;
+  const sel = $("askModel"), opts = [...new Set([st.model, ...st.models, ...st.suggested])];
+  sel.innerHTML = opts.map(m => `<option value="${esc(m)}"${m === st.model ? " selected" : ""}>${esc(m)}${st.models.includes(m) || (!m.includes(":") && st.models.includes(m + ":latest")) ? "" : " (not downloaded)"}</option>`).join("");
+  const box = $("askSetup");
+  if (!st.running) {
+    box.hidden = false;
+    box.innerHTML = `<div class="card-h"><h3>Set up the AI (one time)</h3><span class="chip" style="--c:var(--warn)">Ollama not running</span></div>
+      <ol class="ask-steps"><li>Install <b>Ollama</b>, a free app that runs AI models on your PC: <a href="https://ollama.com/download/windows" target="_blank" rel="noopener">ollama.com/download</a></li>
+      <li>Open Ollama once. It keeps running in the system tray.</li><li>Come back here and press <b>Check again</b>.</li></ol>
+      <div class="toolbar" style="margin:10px 0 0"><button class="cta" onclick="askStatus()">Check again</button></div>`;
+  } else if (!st.has_model) {
+    box.hidden = false;
+    box.innerHTML = `<div class="card-h"><h3>Download the AI model</h3><span class="chip" style="--c:var(--warn)">${esc(st.model)} not downloaded</span></div>
+      <p class="muted" style="margin:0 0 10px">Ollama is running. Ask PerfMon needs the <b>${esc(st.model)}</b> model (a few GB, downloaded once). A PC with 8 GB of RAM or more works best.</p>
+      <div class="toolbar" style="margin:0"><button class="cta" id="askPull">Download ${esc(st.model)}</button><span class="muted" id="askPullMsg"></span></div>
+      <div class="ask-bar" hidden id="askPullBar"><i></i></div>`;
+    $("askPull").onclick = askPull;
+  } else box.hidden = true;
+  $("askSend").disabled = !(st.running && st.has_model);
+}
+async function askPull() {
+  const b = $("askPull"), msg = $("askPullMsg"), bar = $("askPullBar");
+  b.disabled = true; bar.hidden = false; msg.textContent = "Starting…";
+  try {
+    await askStream("/api/ask/pull", {}, ev => {
+      if (ev.type === "progress") {
+        const p = ev.total ? ev.completed / ev.total : null;
+        msg.textContent = p != null ? `${ev.status} · ${fmtBytes(ev.completed)} of ${fmtBytes(ev.total)}` : ev.status;
+        if (p != null) bar.firstChild.style.width = `${Math.round(p * 100)}%`;
+      } else if (ev.type === "error") { msg.textContent = `Couldn't download: ${ev.message}`; b.disabled = false; }
+    });
+  } catch (e) { msg.textContent = `Couldn't download: ${e.message}`; b.disabled = false; }
+  askStatus();
+}
+// POST and read a stream of JSON lines, calling onEvent for each
+async function askStream(url, body, onEvent, signal) {
+  const r = await fetch(url, { method: "POST", signal, headers: { "X-PerfMon": "1", "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`);
+  const rd = r.body.getReader(), dec = new TextDecoder(); let buf = "";
+  for (;;) {
+    const { value, done } = await rd.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i; while ((i = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (line) onEvent(JSON.parse(line)); }
+  }
+}
+async function askSend(q) {
+  q = (q ?? $("askInput").value).trim();
+  if (!q || ASK.busy) return;
+  if (ASK.status && !(ASK.status.running && ASK.status.has_model)) { await askStatus(); if (!ASK.status?.has_model) return; }
+  $("askInput").value = ""; askGrow();
+  ASK.msgs.push({ role: "user", content: q });
+  askBubble("user", `<p>${esc(q)}</p>`);
+  const out = askBubble("bot", `<div class="ask-steps-live"><span class="ask-dots"><i></i><i></i><i></i></span><span>Thinking…</span></div>`);
+  const steps = [], stepsHtml = () => steps.map(s => `<div class="ask-step">✓ ${esc(s)}</div>`).join("");
+  let text = "", final = null;
+  ASK.busy = true; ASK.abort = new AbortController();
+  $("askSend").hidden = true; $("askStop").hidden = false;
+  const paint = live => { out.innerHTML = stepsHtml() + (text ? askMd(text) : "") +
+    (live ? `<div class="ask-steps-live"><span class="ask-dots"><i></i><i></i><i></i></span><span>${esc(live)}</span></div>` : "");
+    $("askLog").scrollTop = $("askLog").scrollHeight; };
+  try {
+    await askStream("/api/ask", { messages: ASK.msgs }, ev => {
+      if (ev.type === "tool") { text = ""; steps.push(TOOL_LABEL[ev.name] || ev.name); paint("Thinking…"); }
+      else if (ev.type === "token") { text += ev.text; paint(); }
+      else if (ev.type === "reset") { text = ""; paint("Thinking…"); }
+      else if (ev.type === "done") { final = ev.text || text; text = final; paint(); }
+      else if (ev.type === "error") { out.classList.add("err"); out.innerHTML = stepsHtml() + `<p>${esc(ev.message)}</p>`; askStatus(); }
+    }, ASK.abort.signal);
+  } catch (e) {
+    if (e.name === "AbortError") { final = text ? text + "\n\n(stopped)" : null; paint(); if (!text) out.innerHTML = stepsHtml() + `<p class="muted">Stopped.</p>`; }
+    else { out.classList.add("err"); out.innerHTML = `<p>Couldn't reach PerfMon: ${esc(e.message)}</p>`; }
+  }
+  if (final) ASK.msgs.push({ role: "assistant", content: final });
+  else ASK.msgs.pop();  // keep the chat history clean for the next question
+  ASK.busy = false; ASK.abort = null;
+  $("askSend").hidden = false; $("askStop").hidden = true; $("askInput").focus();
+}
+function askGrow() { const t = $("askInput"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 160) + "px"; }
+$("askForm").onsubmit = e => { e.preventDefault(); askSend(); };
+$("askInput").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); askSend(); } });
+$("askInput").addEventListener("input", askGrow);
+$("askStop").onclick = () => ASK.abort?.abort();
+document.querySelectorAll(".ask-chips button").forEach(b => b.onclick = () => askSend(b.dataset.q));
+$("askClear").onclick = e => { e.preventDefault(); if (ASK.busy) return; ASK.msgs = [];
+  $("askLog").querySelectorAll(".ask-msg").forEach(x => x.remove()); $("askHello").hidden = false; };
+$("askModel").onchange = async e => { await post("/api/settings", { assistant: { model: e.target.value } }); askStatus(); };
+PAGE_LOAD.ask = () => { askStatus(); setTimeout(() => $("askInput").focus(), 50); };
