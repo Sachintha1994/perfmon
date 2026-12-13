@@ -31,6 +31,7 @@
 - **Storage** — used / free space for every drive, plus **drive health**: life left, temperature, power-on hours, data written, spare blocks, with a Good / Fair / Critical rating.
 - **Network** — Wi-Fi signal, speed, band and security; ping, packet loss and jitter to your router and the internet; which apps are online.
 - **History** — every 10 seconds saved to a local database (1 / 7 / 30 days): CPU, memory, temperatures, battery and power charts for the last hour, day, week or month, a **health score** with plain-language tips, a **battery report** (time on battery, drain per hour, how long a full charge lasts, capacity over time), the hungriest apps and minutes spent throttling or maxed out.
+- **Ask PerfMon (AI chat)** — ask in plain words ("Why is my PC slow right now?", "What used the most memory yesterday?") and get an answer from an AI model that runs **on your own PC** with [Ollama](https://ollama.com) (free, open source; nothing leaves the computer). The assistant looks at PerfMon's live readings, history, health score, crash log, startup apps and drives before it answers, and shows which ones it checked. It can only look: it never closes apps or changes settings. One-time setup: install Ollama, then PerfMon downloads the model for you (default `qwen3:4b`, about 2.5 GB; 8 GB of RAM or more recommended). Pick another model on the Ask PerfMon page.
 - **Alerts** — Windows notifications when the CPU is too hot, maxed out, memory is full, a drive is almost full, the battery is low, the CPU throttles or a drive's health turns critical. Limits are adjustable.
 - **Startup & events** — startup apps with on/off switches (like Task Manager), boot-to-sign-in time, blue screens and unexpected shutdowns, and apps that crashed or froze in the last 30 days.
 - **Tools** — cleanup (temp files, crash dumps, thumbnail cache, Recycle Bin), large-file finder, power-plan switcher, CPU **stress test** with a cooling verdict, CSV export of history and a printable **system report**.
@@ -237,6 +238,7 @@ The score is a simple weighted composite (single-core 30%, multi-core 35%, memor
 perfmon/
 ├── server.py              # sampler, sensors, benchmark, HTTP server, window, tray
 ├── features.py            # history, alerts, network, events, startup, tools, remote
+├── assistant.py           # Ask PerfMon: local Ollama client, read-only tools, agent loop
 ├── static/index.html      # the dashboard UI
 ├── requirements.txt
 ├── run.bat                # run from source
