@@ -122,8 +122,8 @@ def test_remote_view_needs_token_and_is_read_only(live, tmp_path):
 
 def test_serves_split_ui_assets(live):
     status, _, page = req(live, "GET", "/", cookie())
-    assert status == 200 and b'href="/app.css"' in page and b'src="/app.js"' in page
-    for path, ctype in (("/app.css", "text/css"), ("/app.js", "text/javascript")):
+    assert status == 200 and b'href="/app.css"' in page and b'src="/app.js"' in page and b'src="/lumen.js"' in page
+    for path, ctype in (("/app.css", "text/css"), ("/app.js", "text/javascript"), ("/lumen.js", "text/javascript")):
         status, headers, body = req(live, "GET", path, cookie())
         assert status == 200 and headers["Content-Type"].startswith(ctype) and body
     assert req(live, "GET", "/app.js")[0] == 403          # still needs the session
@@ -211,3 +211,9 @@ def test_ask_stops_the_model_when_the_page_goes_away(live, monkeypatch):
             break
         time.sleep(0.1)
     assert seen["cancel"].cancelled and seen["secs"] < 4
+
+
+def test_windows_accent_is_none_off_windows(monkeypatch):
+    monkeypatch.setattr(server.sys, "platform", "linux")
+    assert server.windows_accent() is None
+    assert "accent" in server.system_info()

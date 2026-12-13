@@ -551,6 +551,19 @@ def cpu_name():
     return platform.processor() or platform.machine()
 
 
+def windows_accent():
+    """Windows accent colour as #rrggbb (Settings > Personalisation > Colours), or None."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\DWM") as k:
+            v = winreg.QueryValueEx(k, "AccentColor")[0]   # stored as 0xAABBGGRR
+        return f"#{v & 0xFF:02x}{(v >> 8) & 0xFF:02x}{(v >> 16) & 0xFF:02x}"
+    except (OSError, TypeError, ValueError):
+        return None
+
+
 def system_info():
     vm = psutil.virtual_memory()
     return {
@@ -562,6 +575,7 @@ def system_info():
         "logical_cores": psutil.cpu_count(),
         "ram_total": vm.total,
         "python": platform.python_version(),
+        "accent": windows_accent(),
     }
 
 
@@ -886,7 +900,8 @@ def current_health():
     return features.health_score(store.summary(24), latest_snap(), features._EV_CACHE["data"])
 
 
-_ASSETS = {"/app.css": "text/css; charset=utf-8", "/app.js": "text/javascript; charset=utf-8"}
+_ASSETS = {"/app.css": "text/css; charset=utf-8", "/app.js": "text/javascript; charset=utf-8",
+           "/lumen.js": "text/javascript; charset=utf-8"}
 _HEAVY_KEYS = frozenset(("procs_cpu", "procs_mem", "procs_io", "procs_net", "procs_gpu", "alerts"))
 
 
