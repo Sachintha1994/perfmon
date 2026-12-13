@@ -18,9 +18,8 @@ import urllib.error
 import urllib.request
 
 OLLAMA_URL = os.environ.get("PERFMON_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
-DEFAULT_MODEL = "qwen3:4b"
-SUGGESTED_MODELS = ("qwen3:4b", "qwen3:1.7b", "llama3.2:3b", "qwen3:8b")
-MAX_STEPS = 4            # model turns per question (each may call tools)
+DEFAULT_MODEL = "qwen3:1.7b"  # 4b models take minutes per answer on a PC without a graphics card
+SUGGESTED_MODELS = ("qwen3:1.7b", "llama3.2:3b", "qwen3:4b", "qwen3:8b")
 NUM_CTX = 8192           # Ollama's default 4096 overflows once two or three tool results are in
 NUM_PREDICT = 800        # cap on one answer, so a rambling model can't keep a CPU-only PC busy for long
 # Ollama's own processes: when the model is running they are the busiest apps, and that's expected
@@ -131,8 +130,10 @@ def pull(model, cancel=None):
 def chat_stream(model, messages, tools, cancel=None):
     """One model turn. Yields ("token", text) as the answer streams, ("thinking", None) while a
     reasoning model thinks, then ("done", message)."""
-    body = {"model": model, "messages": messages, "tools": tools, "stream": True, "keep_alive": "15m",
+    body = {"model": model, "messages": messages, "stream": True, "keep_alive": "15m",
             "options": {"temperature": 0.2, "num_ctx": NUM_CTX, "num_predict": NUM_PREDICT}}
+    if tools:
+        body["tools"] = tools
     if model not in _NO_THINK_FLAG:
         body["think"] = False  # thinking takes minutes on a PC without a graphics card
     try:
@@ -169,29 +170,6 @@ def strip_think(text):
 # --------------------------------------------------------------------------- #
 # Tools: read-only views of PerfMon's own data
 # --------------------------------------------------------------------------- #
-def _fn(name, description, props=None, required=()):
-    return {"type": "function", "function": {
-        "name": name, "description": description,
-        "parameters": {"type": "object", "properties": props or {}, "required": list(required)}}}
-
-
-TOOLS = [
-    _fn("get_live_status", "Current CPU, memory, disk, network, GPU, temperatures, battery, throttling and "
-        "the apps using the most CPU and memory right now. Use for 'why is my PC slow now' questions."),
-    _fn("get_top_apps", "The apps using the most of one resource right now.",
-        {"resource": {"type": "string", "enum": ["cpu", "memory", "disk", "network", "gpu"]}}, ["resource"]),
-    _fn("get_history", "Averages, peaks, the hungriest apps and alerts over a past period. hours_ago_start "
-        "is how far back the period begins, hours_ago_end where it ends (0 = now). For 'yesterday' use the "
-        "hours since yesterday's midnight given in the system prompt.",
-        {"hours_ago_start": {"type": "number"}, "hours_ago_end": {"type": "number"}}, ["hours_ago_start"]),
-    _fn("get_health", "PerfMon's 0-100 health score for the last 24 hours with the reasons points were lost."),
-    _fn("get_crashes", "Blue screens, unexpected shutdowns, crashed or frozen apps and boot times from the "
-        "Windows event log (last 30 days)."),
-    _fn("get_startup_apps", "Apps that start with Windows and whether each is enabled."),
-    _fn("get_storage", "Drives with total size, used space and free space, and drive health if known."),
-]
-
-
 def _gb(b):
     return None if b is None else round(b / 1024 ** 3, 1)
 
@@ -337,39 +315,91 @@ class Tools:
 
 
 # --------------------------------------------------------------------------- #
-# The agent loop
+# Answering: PerfMon picks the data, the model explains it
 # --------------------------------------------------------------------------- #
-SYSTEM = """You are "Ask PerfMon", the assistant inside PerfMon, a performance monitor running on this Windows PC.
-Answer the user's questions about this PC's speed, temperatures, memory, battery, storage, crashes and apps.
+# Small models running on a PC without a graphics card (the common case for a laptop) don't choose
+# tools reliably and take minutes per turn. So PerfMon decides from the question which data is
+# relevant, fetches it itself, and makes one model call that only has to explain it.
+_SINHALA = re.compile(r"[඀-෿]")
+TOPICS = (  # (tool, args or None for "work them out", words that ask for it) - English, Sinhala, Singlish
+    ("get_history", None, r"yesterday|last (night|week|month|\d+ ?(hours?|days?))|past|earlier|history|"
+                          r"today|this morning|ago|\bweek\b|ඊයේ|ඊයෙ|අද|පහුගිය|කලින්|iye|\bada\b|giya"),
+    ("get_crashes", {}, r"crash|blue ?screen|bsod|freez|hang|froze|shut ?down|restart|reboot|error|"
+                        r"not responding|ක්‍රෑෂ්|crash|hira|nawatun"),
+    ("get_startup_apps", {}, r"start ?up|boot|start with windows|on startup|ආරම්භ|startup"),
+    ("get_storage", {}, r"disk|drive|storage|space|ssd|hdd|\bfull\b|\bc:|clean ?up|ඉඩ|disk|ida"),
+    ("get_top_apps", {"resource": "disk"}, r"disk (use|usage|activity|busy)|reading|writing|100% disk"),
+    ("get_top_apps", {"resource": "network"}, r"network|internet|wi-?fi|download|upload|data usage|bandwidth|"
+                                              r"ජාල|net eka"),
+    ("get_top_apps", {"resource": "gpu"}, r"\bgpu\b|graphics|video card|ග්‍රැෆික්"),
+    ("get_health", {}, r"health|overall|score|battery|condition|okay|ok\b|සෞඛ්‍ය|හොඳ|battery|hondada"),
+)
+STEP_LABEL = {"get_live_status": "live readings", "get_history": "history", "get_crashes": "event log",
+              "get_startup_apps": "startup apps", "get_storage": "drives", "get_top_apps": "busiest apps",
+              "get_health": "health score"}
 
-Rules:
-- Always call a tool to get real numbers before answering about the PC. Never invent numbers or app names.
-- You can only look. You cannot close apps or change settings. When something should be done, tell the user
-  how to do it themselves (e.g. "Processes page -> End task", "Startup & events page", "Tools -> Cleanup").
-- Be short and practical: the likely cause first, then 1-3 concrete tips. Use simple words, no jargon.
-- Use bullet points for lists. Round numbers. Say "about" for estimates.
-- Reply in the same language the user writes in.
-- If a tool says data is unknown or missing, say so plainly.
-- Ollama / llama-server is the AI model answering right now. Never blame it or tell the user to end it.
-- The current readings and health score are below, so for questions about right now answer straight away
-  without calling a tool. Call tools only for other things (history, crashes, startup apps, drives, one resource).
+SYSTEM = """You are "Ask PerfMon", the assistant inside PerfMon, a performance monitor on this Windows PC.
+You answer questions about this PC using ONLY the data given with each question. Never invent numbers or app names.
 
-PC: {pc}
-Local time now: {now}. Yesterday's midnight was {midnight_h:.1f} hours ago; today's midnight was {today_h:.1f} hours ago.
-
-Current readings: {live}
-Health score: {health}"""
+How to answer:
+- Answer directly. Do not explain your reasoning or show your thinking.
+- Start with a one-sentence answer, then up to 3 short bullet points with what to do. Simple words, no jargon.
+- Round numbers. If the data doesn't cover the question, say so plainly.
+- You can only look: tell the user how to fix things themselves, e.g. "Processes page > End task",
+  "Startup & events page", "Tools > Cleanup".
+- Ollama, "ollama app" and llama-server are the AI answering right now: never blame them or say to close them.
+- Memory up to about 80% in use is normal for Windows. CPU up to about 85 °C is normal under load.
+/no_think"""
 
 
-def system_prompt(info, live="unknown", health="unknown"):
+def _window(q):
+    """(hours_ago_start, hours_ago_end, label) for the period a question asks about."""
     now = time.time()
     lt = time.localtime(now)
-    today = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1))
+    today_h = (now - time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1))) / 3600
+    m = re.search(r"(\d+)\s*(hour|hr|day)", q)
+    if re.search(r"yesterday|ඊයේ|ඊයෙ|\biye\b", q):
+        return today_h + 24, today_h, "yesterday"
+    if m:
+        n = int(m.group(1)) * (24 if m.group(2) == "day" else 1)
+        return min(n, 24 * 30), 0, f"the last {m.group(1)} {m.group(2)}s"
+    if re.search(r"week|7 days", q):
+        return 24 * 7, 0, "the last 7 days"
+    if re.search(r"month|30 days", q):
+        return 24 * 30, 0, "the last 30 days"
+    if re.search(r"today|this morning|\bada\b|අද", q):
+        return max(today_h, 0.25), 0, "today"
+    return 24, 0, "the last 24 hours"
+
+
+def pick_data(question):
+    """The tool calls whose data answers `question`, live readings always first."""
+    q = question.lower()
+    calls = [("get_live_status", {})]
+    for name, args, words in TOPICS:
+        if re.search(words, q) and (name, args) not in calls:
+            if name == "get_history":
+                start, end, _ = _window(q)
+                args = {"hours_ago_start": start, "hours_ago_end": end}
+            calls.append((name, args))
+    return calls
+
+
+def build_prompt(question, data, info):
+    lt = time.localtime()
     pc = ", ".join(str(x) for x in (info.get("cpu"), info.get("os"),
                                     f"{_gb(info.get('ram_total'))} GB RAM" if info.get("ram_total") else None) if x)
-    return SYSTEM.format(pc=pc or "unknown", now=time.strftime("%A %d %B %Y, %H:%M", lt),
-                         today_h=(now - today) / 3600, midnight_h=(now - today) / 3600 + 24,
-                         live=live, health=health)
+    parts = [f"PC: {pc or 'unknown'}. Local time: {time.strftime('%A %d %B %Y, %H:%M', lt)}."]
+    for name, args, result in data:
+        label = STEP_LABEL.get(name, name)
+        if name == "get_history":
+            label = f"history for {result.get('period', 'that period')}"
+        elif name == "get_top_apps":
+            label = f"busiest apps by {args.get('resource')}"
+        parts.append(f"[{label}]\n" + json.dumps(result, default=str, separators=(",", ":"))[:MAX_TOOL_CHARS])
+    lang = "Sinhala (සිංහල)" if _SINHALA.search(question) else "the same language as the question"
+    parts.append(f"Question: {question}\nAnswer in {lang}.")
+    return "\n\n".join(parts)
 
 
 def clean_history(msgs):
@@ -385,51 +415,32 @@ def clean_history(msgs):
 
 def ask(model, history, tools, info, chat=None, cancel=None):
     """Answer the last user message in `history`. Yields events for the page:
-    {"type": "tool", "name"}, {"type": "token", "text"}, {"type": "reset"} (drop streamed text: the model
-    went on to call a tool), and finally {"type": "done", "text"} or {"type": "error", "message"}."""
+    {"type": "tool", "name"} for each kind of data looked at, {"type": "token", "text"} as the answer
+    streams, and finally {"type": "done", "text"} or {"type": "error", "message"}."""
     history = clean_history(history)
     if not history or history[-1]["role"] != "user":
         yield {"type": "error", "message": "Ask a question first."}
         return
     if chat is None:
         chat = lambda m, ms, t: chat_stream(m, ms, t, cancel)  # noqa: E731
-    # Give the model the live readings and health score up front: on a PC without a graphics card each
-    # model turn takes minutes, and most questions are about right now, so this saves a whole tool round.
-    dump = lambda name: json.dumps(tools.run(name, {}), default=str, separators=(",", ":"))  # noqa: E731
-    msgs = [{"role": "system", "content": system_prompt(info, dump("get_live_status"), dump("get_health"))}]
-    msgs += history
+    question = history[-1]["content"]
+    data = []
+    for name, args in pick_data(question):
+        yield {"type": "tool", "name": name}
+        data.append((name, args, tools.run(name, args)))
+    # earlier turns as plain text (their data isn't repeated: it keeps the prompt, and the wait, short)
+    msgs = [{"role": "system", "content": SYSTEM}] + history[-(MAX_HISTORY // 2):-1]
+    msgs.append({"role": "user", "content": build_prompt(question, data, info)})
     try:
-        for step in range(MAX_STEPS):
-            # last step: no tools, so the model has to answer with what it has
-            offer = TOOLS if step < MAX_STEPS - 1 else []
-            streamed, final = False, None
-            for kind, val in chat(model, msgs, offer):
-                if kind == "token":
-                    streamed = True
-                    yield {"type": "token", "text": val}
-                elif kind == "thinking":
-                    yield {"type": "thinking"}
-                else:
-                    final = val
-            calls = final["tool_calls"] if final else []
-            if not calls:
-                yield {"type": "done", "text": final["content"] if final else ""}
-                return
-            if streamed:
-                yield {"type": "reset"}
-            msgs.append({"role": "assistant", "content": final["content"], "tool_calls": calls})
-            for c in calls:
-                f = c.get("function") or {}
-                name, args = f.get("name"), f.get("arguments") or {}
-                if isinstance(args, str):  # some models send the arguments as a JSON string
-                    try:
-                        args = json.loads(args)
-                    except ValueError:
-                        args = {}
-                yield {"type": "tool", "name": name}
-                result = json.dumps(tools.run(name, args if isinstance(args, dict) else {}), default=str)
-                msgs.append({"role": "tool", "tool_name": name, "content": result[:MAX_TOOL_CHARS]})
-        yield {"type": "done", "text": "Sorry, I couldn't work that out. Try asking in a simpler way."}
+        final = None
+        for kind, val in chat(model, msgs, []):
+            if kind == "token":
+                yield {"type": "token", "text": val}
+            elif kind == "thinking":
+                yield {"type": "thinking"}
+            else:
+                final = val
+        yield {"type": "done", "text": final["content"] if final else ""}
     except OllamaError as e:
         if not (cancel and cancel.cancelled):
             yield {"type": "error", "message": str(e)}
