@@ -36,7 +36,7 @@ import titlebar
 
 APP_NAME = "PerfMon"
 MAIN_TITLE = f"{APP_NAME} — Performance Monitor"
-APP_VERSION = "1.6.1"
+APP_VERSION = "1.7.0"
 HOST, PORT = "127.0.0.1", 8765
 INTERVAL = 1.0          # seconds between samples
 HISTORY = 300           # samples kept for the graphs (5 minutes)
