@@ -601,3 +601,19 @@ select option:disabled { color: var(--ink-3); }
 .ask-facts li { margin: 2px 0; padding-left: 14px; position: relative; }
 .ask-facts li::before { content: ""; position: absolute; left: 2px; top: .6em; width: 5px; height: 5px; border-radius: 50%; background: var(--acc-a); }
 .ask-facts-h { font-family: var(--mono); font-size: 10px; text-transform: uppercase; letter-spacing: .8px; color: var(--ink-3); margin: 8px 0 4px; }
+/* themed drop-down (fancySelect) */
+.fsel { position: relative; }
+.fsel-btn { display: flex; align-items: center; gap: 10px; min-width: 220px; justify-content: space-between; font-family: var(--mono);
+  font-size: 12.5px; text-transform: none; letter-spacing: 0; padding: 8px 12px; border-radius: 10px; }
+.fsel-btn[aria-expanded="true"] { border-color: var(--acc-a); }
+.fsel-btn svg { opacity: .7; transition: transform .2s; } .fsel-btn[aria-expanded="true"] svg { transform: rotate(180deg); }
+.fsel-list { position: absolute; left: 0; top: calc(100% + 6px); z-index: 50; min-width: 100%; width: max-content; max-width: 420px;
+  background: var(--panel-solid); border: 1px solid var(--line-2); border-radius: 12px; padding: 5px;
+  box-shadow: 0 16px 40px rgba(0,0,0,.35); animation: rise .18s ease both; }
+.fsel-opt { display: flex; flex-direction: column; gap: 1px; padding: 8px 10px; border-radius: 8px; cursor: pointer; outline: none;
+  text-transform: none; letter-spacing: 0; }
+.fsel-opt b { font-family: var(--mono); font-size: 12.5px; font-weight: 500; color: var(--ink); }
+.fsel-opt span { font-size: 11.5px; color: var(--ink-3); font-family: var(--sans); }
+.fsel-opt:hover, .fsel-opt:focus { background: var(--panel-hi); }
+.fsel-opt.on { background: var(--acc-soft); } .fsel-opt.on b { color: var(--acc-a); }
+#p-ask .page-head { position: relative; z-index: 20; }
