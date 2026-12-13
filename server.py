@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import json
 import secrets
+import select
 import multiprocessing as mp
 import os
 import platform
@@ -887,13 +888,14 @@ _ASSETS = {"/app.css": "text/css; charset=utf-8", "/app.js": "text/javascript; c
 _HEAVY_KEYS = frozenset(("procs_cpu", "procs_mem", "procs_io", "procs_net", "procs_gpu", "alerts"))
 
 
-def _pull_events(model):
+def _pull_events(model, cancel=None):
     try:
-        for p in assistant.pull(model):
+        for p in assistant.pull(model, cancel):
             yield {"type": "progress", **p}
         yield {"type": "done"}
-    except assistant.OllamaError as e:
-        yield {"type": "error", "message": str(e)}
+    except (assistant.OllamaError, OSError, ValueError) as e:
+        if not (cancel and cancel.cancelled):
+            yield {"type": "error", "message": str(e)}
 
 
 def _qnum(q, key, default, cast=float):
@@ -920,8 +922,26 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _ndjson(self, events):
+    def _watch_disconnect(self, on_gone, done):
+        """Call on_gone() if the page closes the connection (Stop pressed, page closed) before `done` is set.
+        Without this the server would only notice on its next write, and a model that is still thinking
+        would keep the CPU busy for minutes."""
+        sock = self.connection
+        while not done.is_set():
+            try:
+                ready = select.select([sock], [], [], 0.5)[0]
+                if ready and not sock.recv(1, socket.MSG_PEEK):
+                    return on_gone()
+            except (OSError, ValueError):
+                return on_gone()
+            if ready:
+                return  # the page sent more data (it shouldn't): stop watching rather than spin
+
+    def _ndjson(self, events, cancel=None):
         """Stream events as JSON lines (one per line) as they happen; the connection closes at the end."""
+        done = threading.Event()
+        if cancel:
+            threading.Thread(target=self._watch_disconnect, args=(cancel, done), daemon=True).start()
         self.send_response(200)
         self.send_header("Content-Type", "application/x-ndjson")
         self.send_header("Cache-Control", "no-store")
@@ -933,7 +953,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(json.dumps(ev).encode() + b"\n")
                 self.wfile.flush()
         except (ConnectionError, OSError):
-            pass  # the page went away (closed, or the user pressed Stop)
+            if cancel:
+                cancel()  # the page went away (closed, or the user pressed Stop)
+        finally:
+            done.set()
 
     def _body(self):
         n = int(self.headers.get("Content-Length") or 0)
@@ -1202,10 +1225,12 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/ask":
             tools = assistant.Tools({"snap": latest_snap, "store": store, "health": current_health,
                                      "events": features.windows_events, "startup": features.startup_apps})
+            cancel = assistant.Cancel()
             return self._ndjson(assistant.ask(settings.get("assistant", "model"), body.get("messages"),
-                                              tools, system_info()))
+                                              tools, system_info(), cancel=cancel), cancel)
         if route == "/api/ask/pull":
-            return self._ndjson(_pull_events(settings.get("assistant", "model")))
+            cancel = assistant.Cancel()
+            return self._ndjson(_pull_events(settings.get("assistant", "model"), cancel), cancel)
         if route == "/api/alerts/test":
             notify("PerfMon alerts are working", "You'll get notifications like this when something needs attention.")
             return self._json({"ok": True})

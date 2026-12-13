@@ -11,14 +11,21 @@ The agent can only look. It has no tool that changes anything on the PC.
 import json
 import os
 import re
+import socket
+import threading
 import time
 import urllib.error
 import urllib.request
 
 OLLAMA_URL = os.environ.get("PERFMON_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 DEFAULT_MODEL = "qwen3:4b"
-SUGGESTED_MODELS = ("qwen3:4b", "qwen3:8b", "llama3.2:3b", "qwen2.5:7b")
-MAX_STEPS = 6            # model turns per question (each may call tools)
+SUGGESTED_MODELS = ("qwen3:4b", "qwen3:1.7b", "llama3.2:3b", "qwen3:8b")
+MAX_STEPS = 4            # model turns per question (each may call tools)
+NUM_CTX = 8192           # Ollama's default 4096 overflows once two or three tool results are in
+NUM_PREDICT = 800        # cap on one answer, so a rambling model can't keep a CPU-only PC busy for long
+# Ollama's own processes: when the model is running they are the busiest apps, and that's expected
+AI_PROCESSES = {"ollama.exe", "ollama app.exe", "llama-server.exe", "ollama_llama_server.exe", "ollama"}
+_NO_THINK_FLAG = set()   # models whose Ollama refused the "think" option
 MAX_HISTORY = 12         # earlier chat messages kept for context
 MAX_TOOL_CHARS = 6000    # cap on what one tool result adds to the prompt
 
@@ -30,6 +37,36 @@ class OllamaError(Exception):
 # --------------------------------------------------------------------------- #
 # Ollama HTTP client (stdlib only)
 # --------------------------------------------------------------------------- #
+class Cancel:
+    """Stops a question part-way: shuts the connection to Ollama, which makes Ollama stop generating."""
+
+    def __init__(self):
+        self.cancelled = False
+        self._lock = threading.Lock()
+        self._socks = []
+
+    def watch(self, resp):
+        sock = getattr(getattr(getattr(resp, "fp", None), "raw", None), "_sock", None)
+        with self._lock:
+            if sock is not None:
+                self._socks.append(sock)
+            if self.cancelled:
+                self._shut(sock)
+
+    def __call__(self):
+        with self._lock:
+            self.cancelled = True
+            for sock in self._socks:
+                self._shut(sock)
+
+    @staticmethod
+    def _shut(sock):
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except (OSError, AttributeError):
+            pass
+
+
 def _request(path, body=None, timeout=10):
     data = None if body is None else json.dumps(body).encode()
     req = urllib.request.Request(OLLAMA_URL + path, data=data, method="POST" if data else "GET",
@@ -62,9 +99,10 @@ def _lines(resp):
 def status(model):
     """Is Ollama running, which models are installed, and is the chosen one among them?"""
     try:
-        with _request("/api/version", timeout=3) as r:
+        # generous timeouts: a CPU-only PC running the model can be slow to answer
+        with _request("/api/version", timeout=10) as r:
             version = json.loads(r.read()).get("version")
-        with _request("/api/tags", timeout=5) as r:
+        with _request("/api/tags", timeout=15) as r:
             models = sorted(m.get("name", "") for m in json.loads(r.read()).get("models", []))
     except (OllamaError, ValueError) as e:
         return {"running": False, "error": str(e), "model": model, "models": [],
@@ -79,23 +117,41 @@ def has_model(model, models):
     return want in models
 
 
-def pull(model):
+def pull(model, cancel=None):
     """Download a model; yields progress dicts {status, total, completed}."""
-    for d in _lines(_request("/api/pull", {"model": model, "stream": True}, timeout=600)):
+    resp = _request("/api/pull", {"model": model, "stream": True}, timeout=600)
+    if cancel:
+        cancel.watch(resp)
+    for d in _lines(resp):
         if d.get("error"):
             raise OllamaError(d["error"])
         yield {k: d[k] for k in ("status", "total", "completed") if k in d}
 
 
-def chat_stream(model, messages, tools):
-    """One model turn. Yields ("token", text) as the answer streams, then ("done", message)."""
-    body = {"model": model, "messages": messages, "tools": tools, "stream": True,
-            "options": {"temperature": 0.2}, "keep_alive": "10m"}
+def chat_stream(model, messages, tools, cancel=None):
+    """One model turn. Yields ("token", text) as the answer streams, ("thinking", None) while a
+    reasoning model thinks, then ("done", message)."""
+    body = {"model": model, "messages": messages, "tools": tools, "stream": True, "keep_alive": "15m",
+            "options": {"temperature": 0.2, "num_ctx": NUM_CTX, "num_predict": NUM_PREDICT}}
+    if model not in _NO_THINK_FLAG:
+        body["think"] = False  # thinking takes minutes on a PC without a graphics card
+    try:
+        resp = _request("/api/chat", body, timeout=600)
+    except OllamaError as e:
+        if "think" not in str(e).lower() or "think" not in body:
+            raise
+        _NO_THINK_FLAG.add(model)  # this model or Ollama version doesn't take the option
+        del body["think"]
+        resp = _request("/api/chat", body, timeout=600)
+    if cancel:
+        cancel.watch(resp)
     content, calls = [], []
-    for d in _lines(_request("/api/chat", body, timeout=300)):
+    for d in _lines(resp):
         if d.get("error"):
             raise OllamaError(d["error"])
         m = d.get("message") or {}
+        if m.get("thinking"):
+            yield "thinking", None
         if m.get("content"):
             content.append(m["content"])
             yield "token", m["content"]
@@ -145,7 +201,10 @@ def _mb(b):
 
 
 def _app(p, *keys):
-    out = {"name": p.get("name"), "pid": p.get("pid")}
+    name = p.get("name") or "?"
+    if name.lower() in AI_PROCESSES:
+        name += " (the AI model answering this question - expected, not a problem)"
+    out = {"name": name, "pid": p.get("pid")}
     for k in keys:
         if k == "mem":
             out["memory_mb"] = _mb(p.get("mem"))
@@ -207,8 +266,8 @@ class Tools:
             "battery": bat and {"pct": bat["percent"], "plugged_in": bat["plugged"],
                                 "minutes_left": bat["secsleft"] and round(bat["secsleft"] / 60)},
             "process_count": s.get("proc_count"), "uptime_hours": round((s.get("uptime") or 0) / 3600, 1),
-            "top_cpu": [_app(p, "cpu", "mem") for p in (s.get("procs_cpu") or [])[:6]],
-            "top_memory": [_app(p, "mem", "cpu") for p in (s.get("procs_mem") or [])[:6]],
+            "top_cpu": [_app(p, "cpu", "mem") for p in (s.get("procs_cpu") or [])[:5]],
+            "top_memory": [_app(p, "mem", "cpu") for p in (s.get("procs_mem") or [])[:5]],
             "recent_alerts": [{"title": a.get("title"), "text": a.get("text")} for a in s.get("alerts") or []],
         }
 
@@ -291,19 +350,26 @@ Rules:
 - Use bullet points for lists. Round numbers. Say "about" for estimates.
 - Reply in the same language the user writes in.
 - If a tool says data is unknown or missing, say so plainly.
+- Ollama / llama-server is the AI model answering right now. Never blame it or tell the user to end it.
+- The current readings and health score are below, so for questions about right now answer straight away
+  without calling a tool. Call tools only for other things (history, crashes, startup apps, drives, one resource).
 
 PC: {pc}
-Local time now: {now}. Yesterday's midnight was {midnight_h:.1f} hours ago; today's midnight was {today_h:.1f} hours ago."""
+Local time now: {now}. Yesterday's midnight was {midnight_h:.1f} hours ago; today's midnight was {today_h:.1f} hours ago.
+
+Current readings: {live}
+Health score: {health}"""
 
 
-def system_prompt(info):
+def system_prompt(info, live="unknown", health="unknown"):
     now = time.time()
     lt = time.localtime(now)
     today = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1))
     pc = ", ".join(str(x) for x in (info.get("cpu"), info.get("os"),
                                     f"{_gb(info.get('ram_total'))} GB RAM" if info.get("ram_total") else None) if x)
     return SYSTEM.format(pc=pc or "unknown", now=time.strftime("%A %d %B %Y, %H:%M", lt),
-                         today_h=(now - today) / 3600, midnight_h=(now - today) / 3600 + 24)
+                         today_h=(now - today) / 3600, midnight_h=(now - today) / 3600 + 24,
+                         live=live, health=health)
 
 
 def clean_history(msgs):
@@ -317,14 +383,21 @@ def clean_history(msgs):
     return out[-MAX_HISTORY:]
 
 
-def ask(model, history, tools, info, chat=chat_stream):
+def ask(model, history, tools, info, chat=None, cancel=None):
     """Answer the last user message in `history`. Yields events for the page:
     {"type": "tool", "name"}, {"type": "token", "text"}, {"type": "reset"} (drop streamed text: the model
     went on to call a tool), and finally {"type": "done", "text"} or {"type": "error", "message"}."""
-    msgs = [{"role": "system", "content": system_prompt(info)}] + clean_history(history)
-    if len(msgs) < 2 or msgs[-1]["role"] != "user":
+    history = clean_history(history)
+    if not history or history[-1]["role"] != "user":
         yield {"type": "error", "message": "Ask a question first."}
         return
+    if chat is None:
+        chat = lambda m, ms, t: chat_stream(m, ms, t, cancel)  # noqa: E731
+    # Give the model the live readings and health score up front: on a PC without a graphics card each
+    # model turn takes minutes, and most questions are about right now, so this saves a whole tool round.
+    dump = lambda name: json.dumps(tools.run(name, {}), default=str, separators=(",", ":"))  # noqa: E731
+    msgs = [{"role": "system", "content": system_prompt(info, dump("get_live_status"), dump("get_health"))}]
+    msgs += history
     try:
         for step in range(MAX_STEPS):
             # last step: no tools, so the model has to answer with what it has
@@ -334,6 +407,8 @@ def ask(model, history, tools, info, chat=chat_stream):
                 if kind == "token":
                     streamed = True
                     yield {"type": "token", "text": val}
+                elif kind == "thinking":
+                    yield {"type": "thinking"}
                 else:
                     final = val
             calls = final["tool_calls"] if final else []
@@ -356,4 +431,8 @@ def ask(model, history, tools, info, chat=chat_stream):
                 msgs.append({"role": "tool", "tool_name": name, "content": result[:MAX_TOOL_CHARS]})
         yield {"type": "done", "text": "Sorry, I couldn't work that out. Try asking in a simpler way."}
     except OllamaError as e:
-        yield {"type": "error", "message": str(e)}
+        if not (cancel and cancel.cancelled):
+            yield {"type": "error", "message": str(e)}
+    except (OSError, ValueError):
+        if not (cancel and cancel.cancelled):  # a stopped question ends here, as its connection was shut
+            raise

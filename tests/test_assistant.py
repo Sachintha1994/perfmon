@@ -92,6 +92,40 @@ def fake_chat(script):
     return chat, seen
 
 
+def test_agent_gets_live_data_up_front_and_spares_ollama():
+    snap = dict(SNAP, procs_cpu=[{"pid": 5, "name": "llama-server.exe", "cpu": 60.0, "mem": 4e9}])
+    chat, seen = fake_chat([("Ollama is the AI itself; CPU is 87%.", [])])
+    evs = list(assistant.ask("m", [{"role": "user", "content": "why slow?"}], tools(snap=snap), {}, chat=chat))
+    assert evs == [{"type": "token", "text": "Ollama is the AI itself; CPU is 87%."},
+                   {"type": "done", "text": "Ollama is the AI itself; CPU is 87%."}]
+    system = seen[0][0][0]["content"]
+    assert '"cpu_pct":87.0' in system and '"score":72' in system
+    assert "llama-server.exe (the AI model answering this question" in system
+
+
+def test_cancel_shuts_watched_connections():
+    import socket
+    a, b = socket.socketpair()
+
+    class Resp:  # shaped like http.client.HTTPResponse: resp.fp.raw._sock
+        class fp:
+            class raw:
+                _sock = a
+    c = assistant.Cancel()
+    c.watch(Resp)
+    c()
+    assert c.cancelled and b.recv(1) == b""  # the other end sees the connection closed
+    late, _ = socket.socketpair()
+    Resp.fp.raw._sock = late
+    c.watch(Resp)  # watched after cancelling: shut at once
+    try:
+        late.send(b"x")
+        sent = True
+    except OSError:
+        sent = False
+    assert not sent
+
+
 def test_agent_calls_tools_then_answers():
     chat, seen = fake_chat([
         ("let me check", [{"function": {"name": "get_live_status", "arguments": {}}}]),
@@ -175,7 +209,12 @@ class FakeOllama(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.path == "/api/chat":
-            assert body["stream"] and body["tools"] is not None
+            assert body["stream"] and body["tools"] is not None and body["options"]["num_ctx"] == 8192
+            if body.get("think") is not None and body["model"] == "old:1b":
+                self.send_response(400)
+                self.end_headers()
+                self.wfile.write(b'{"error": "think value \\"false\\" is not supported for this model"}')
+                return
             self._send([{"message": {"role": "assistant", "content": "Hel"}},
                         {"message": {"role": "assistant", "content": "lo",
                                      "tool_calls": [{"function": {"name": "get_health", "arguments": {}}}]}},
@@ -200,6 +239,9 @@ def test_ollama_client(ollama):
     assert out[:2] == [("token", "Hel"), ("token", "lo")]
     assert out[-1][1]["content"] == "Hello" and out[-1][1]["tool_calls"][0]["function"]["name"] == "get_health"
     assert list(assistant.pull("qwen3:4b"))[-1] == {"status": "success"}
+    # a model that refuses the think option is retried without it, and remembered
+    assert list(assistant.chat_stream("old:1b", [], []))[-1][1]["content"] == "Hello"
+    assert "old:1b" in assistant._NO_THINK_FLAG
 
 
 def test_ollama_not_running(monkeypatch):
