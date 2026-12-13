@@ -1354,7 +1354,7 @@ function askBubble(role, html) {
   $("askLog").appendChild(el); $("askLog").scrollTop = $("askLog").scrollHeight;
   return el;
 }
-const ASK_HINT = { "qwen3:1.7b": " · fastest", "llama3.2:3b": " · fast", "qwen3:4b": " · balanced", "qwen3:8b": " · best, needs a graphics card" };
+const ASK_HINT = { "qwen3:1.7b": " · fastest", "llama3.2:3b": " · fast", "qwen3:4b": " · better, needs a graphics card", "qwen3:8b": " · best, needs a graphics card" };
 async function askStatus() {
   let st; try { st = await getJ("/api/ask/status"); } catch {
     if (!$("askModel").options.length && cfg.assistant) $("askModel").innerHTML = `<option>${esc(cfg.assistant.model)}</option>`;
@@ -1413,14 +1413,17 @@ async function askSend(q) {
   ASK.msgs.push({ role: "user", content: q });
   askBubble("user", `<p>${esc(q)}</p>`);
   const out = askBubble("bot", "");
-  const steps = [], stepsHtml = () => steps.map(s => `<div class="ask-step">✓ ${esc(s)}</div>`).join("");
+  let facts = [];
+  // the key numbers PerfMon worked out itself, shown above the model's answer
+  const steps = [], stepsHtml = () => steps.map(s => `<div class="ask-step">✓ ${esc(s)}</div>`).join("") +
+    (facts.length ? `<div class="ask-facts-h">From PerfMon's data (exact)</div><ul class="ask-facts">${facts.map(f => `<li>${esc(f)}</li>`).join("")}</ul>` : "");
   let text = "", final = null;
   ASK.busy = true; ASK.abort = new AbortController();
   $("askSend").hidden = true; $("askStop").hidden = false;
   // an elapsed-time counter: on a PC without a graphics card an answer can take a few minutes
   const t0 = Date.now(), clock = () => { const s = Math.floor((Date.now() - t0) / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
   const slowNote = () => Date.now() - t0 > 45000 ? `<div class="ask-slow">Still working. Without a graphics card the AI runs on the processor, so an answer can take a few minutes. A smaller model (top right) is faster.</div>` : "";
-  const paint = live => { out.innerHTML = stepsHtml() + (text ? askMd(text) : "") +
+  const paint = live => { out.innerHTML = stepsHtml() + (text ? (facts.length ? `<div class="ask-facts-h">AI summary (can be wrong)</div>` : "") + askMd(text) : "") +
     (live ? `<div class="ask-steps-live"><span class="ask-dots"><i></i><i></i><i></i></span><span>${esc(live)}</span><span class="ask-time">${clock()}</span></div>${slowNote()}` : "");
     $("askLog").scrollTop = $("askLog").scrollHeight; };
   paint("Thinking…");
@@ -1429,6 +1432,7 @@ async function askSend(q) {
   try {
     await askStream("/api/ask", { messages: ASK.msgs }, ev => {
       if (ev.type === "tool") { text = ""; steps.push(TOOL_LABEL[ev.name] || ev.name); paint("Thinking…"); }
+      else if (ev.type === "facts") { facts = ev.items; paint("Thinking…"); }
       else if (ev.type === "token") { text += ev.text; paint("Writing…"); }
       else if (ev.type === "reset") { text = ""; paint("Thinking…"); }
       else if (ev.type === "done") { final = ev.text || text; text = final; paint(); }
@@ -1452,5 +1456,32 @@ $("askStop").onclick = () => ASK.abort?.abort();
 document.querySelectorAll(".ask-chips button").forEach(b => b.onclick = () => askSend(b.dataset.q));
 $("askClear").onclick = e => { e.preventDefault(); if (ASK.busy) return; ASK.msgs = [];
   $("askLog").querySelectorAll(".ask-msg").forEach(x => x.remove()); $("askHello").hidden = false; };
+// A themed drop-down over a hidden native <select>: the native list ignores the app's colours in WebView2
+function fancySelect(sel) {
+  const wrap = document.createElement("div"); wrap.className = "fsel";
+  wrap.innerHTML = `<button type="button" class="fsel-btn" aria-haspopup="listbox" aria-expanded="false"><span></span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg></button><div class="fsel-list" role="listbox" hidden></div>`;
+  sel.after(wrap); sel.hidden = true; wrap.prepend(sel);
+  const btn = wrap.querySelector(".fsel-btn"), list = wrap.querySelector(".fsel-list");
+  btn.setAttribute("aria-label", sel.getAttribute("aria-label") || "");
+  const render = () => {
+    btn.firstChild.textContent = sel.selectedOptions[0]?.textContent || "–";
+    list.innerHTML = [...sel.options].map((o, i) => { const [name, ...rest] = o.textContent.split(/ (?=· |\()/);
+      return `<div class="fsel-opt${o.selected ? " on" : ""}" role="option" tabindex="-1" aria-selected="${o.selected}" data-i="${i}"><b>${esc(name)}</b><span>${esc(rest.join(" ").replace(/^· /, ""))}</span></div>`; }).join("");
+  };
+  const close = () => { list.hidden = true; btn.setAttribute("aria-expanded", "false"); };
+  const pick = i => { if (sel.selectedIndex !== i) { sel.selectedIndex = i; sel.dispatchEvent(new Event("change")); } render(); close(); btn.focus(); };
+  btn.onclick = () => { if (!list.hidden) return close(); render(); list.hidden = false; btn.setAttribute("aria-expanded", "true");
+    (list.querySelector(".on") || list.firstChild)?.focus(); };
+  list.onclick = e => { const o = e.target.closest(".fsel-opt"); if (o) pick(+o.dataset.i); };
+  list.onkeydown = e => { const o = document.activeElement.closest?.(".fsel-opt"); if (!o) return;
+    if (e.key === "ArrowDown") { e.preventDefault(); o.nextElementSibling?.focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); o.previousElementSibling?.focus(); }
+    else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(+o.dataset.i); }
+    else if (e.key === "Escape") { close(); btn.focus(); } };
+  document.addEventListener("click", e => { if (!wrap.contains(e.target)) close(); });
+  new MutationObserver(render).observe(sel, { childList: true });
+  render();
+}
+fancySelect($("askModel"));
 $("askModel").onchange = async e => { await post("/api/settings", { assistant: { model: e.target.value } }); askStatus(); };
 PAGE_LOAD.ask = () => { askStatus(); setTimeout(() => $("askInput").focus(), 50); };
