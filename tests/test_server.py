@@ -171,7 +171,7 @@ def test_quit_from_close_event_leaves_closing_window_alone(monkeypatch):
 def test_ask_streams_events_and_needs_header(live, monkeypatch):
     import assistant
 
-    def fake_ask(model, messages, tools, info):
+    def fake_ask(model, messages, tools, info, cancel=None):
         assert messages == [{"role": "user", "content": "hi"}] and model == assistant.DEFAULT_MODEL
         yield {"type": "tool", "name": "get_live_status"}
         yield {"type": "done", "text": "All good"}
@@ -183,3 +183,31 @@ def test_ask_streams_events_and_needs_header(live, monkeypatch):
     assert status == 200 and headers["Content-Type"] == "application/x-ndjson"
     assert [json.loads(x) for x in data.splitlines()] == [{"type": "tool", "name": "get_live_status"},
                                                           {"type": "done", "text": "All good"}]
+
+
+def test_ask_stops_the_model_when_the_page_goes_away(live, monkeypatch):
+    import socket
+    import time
+    import assistant
+    seen = {}
+
+    def slow_ask(model, messages, tools, info, cancel=None):
+        seen["cancel"] = cancel
+        t0 = time.time()
+        while not cancel.cancelled and time.time() - t0 < 5:  # a model "thinking", sending nothing
+            time.sleep(0.05)
+        seen["secs"] = time.time() - t0
+        yield {"type": "done", "text": ""}
+    monkeypatch.setattr(assistant, "ask", slow_ask)
+    monkeypatch.setattr(server, "system_info", lambda: {})
+    body = b'{"messages": [{"role": "user", "content": "hi"}]}'
+    s = socket.create_connection(("127.0.0.1", live))
+    s.sendall(b"POST /api/ask HTTP/1.1\r\nHost: 127.0.0.1\r\nX-PerfMon: 1\r\n"
+              + f"Cookie: pmsess={server.SESSION}\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
+    time.sleep(0.5)
+    s.close()  # the user pressed Stop
+    for _ in range(60):
+        if "secs" in seen:
+            break
+        time.sleep(0.1)
+    assert seen["cancel"].cancelled and seen["secs"] < 4

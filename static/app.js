@@ -1330,7 +1330,8 @@ const TOOL_LABEL = { get_live_status: "Checking live readings", get_top_apps: "L
   get_startup_apps: "Looking at startup apps", get_storage: "Checking drives" };
 // tiny, safe markdown: escape everything first, then bold, inline code and bullet/numbered lists
 function askMd(text) {
-  const inline = t => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>");
+  const inline = t => esc(t).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
+    .replace(/(^|[^*\w])[*_](?=\S)([^*_]+?)[*_](?![*\w])/g, "$1<i>$2</i>");
   let html = "", list = null;
   text = String(text).replace(/<think>[\s\S]*?(<\/think>|$)/g, "");  // older Ollama: a reasoning model's notes
   for (const raw of text.split("\n")) {
@@ -1350,11 +1351,14 @@ function askBubble(role, html) {
   $("askLog").appendChild(el); $("askLog").scrollTop = $("askLog").scrollHeight;
   return el;
 }
+const ASK_HINT = { "qwen3:1.7b": " · fastest", "llama3.2:3b": " · fast", "qwen3:4b": " · balanced", "qwen3:8b": " · best, needs a graphics card" };
 async function askStatus() {
-  let st; try { st = await getJ("/api/ask/status"); } catch { return; }
+  let st; try { st = await getJ("/api/ask/status"); } catch {
+    if (!$("askModel").options.length && cfg.assistant) $("askModel").innerHTML = `<option>${esc(cfg.assistant.model)}</option>`;
+    return; }
   ASK.status = st;
   const sel = $("askModel"), opts = [...new Set([st.model, ...st.models, ...st.suggested])];
-  sel.innerHTML = opts.map(m => `<option value="${esc(m)}"${m === st.model ? " selected" : ""}>${esc(m)}${st.models.includes(m) || (!m.includes(":") && st.models.includes(m + ":latest")) ? "" : " (not downloaded)"}</option>`).join("");
+  sel.innerHTML = opts.map(m => `<option value="${esc(m)}"${m === st.model ? " selected" : ""}>${esc(m)}${ASK_HINT[m] || ""}${st.models.includes(m) || (!m.includes(":") && st.models.includes(m + ":latest")) ? "" : " (not downloaded)"}</option>`).join("");
   const box = $("askSetup");
   if (!st.running) {
     box.hidden = false;
@@ -1405,18 +1409,24 @@ async function askSend(q) {
   $("askInput").value = ""; askGrow();
   ASK.msgs.push({ role: "user", content: q });
   askBubble("user", `<p>${esc(q)}</p>`);
-  const out = askBubble("bot", `<div class="ask-steps-live"><span class="ask-dots"><i></i><i></i><i></i></span><span>Thinking…</span></div>`);
+  const out = askBubble("bot", "");
   const steps = [], stepsHtml = () => steps.map(s => `<div class="ask-step">✓ ${esc(s)}</div>`).join("");
   let text = "", final = null;
   ASK.busy = true; ASK.abort = new AbortController();
   $("askSend").hidden = true; $("askStop").hidden = false;
+  // an elapsed-time counter: on a PC without a graphics card an answer can take a few minutes
+  const t0 = Date.now(), clock = () => { const s = Math.floor((Date.now() - t0) / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+  const slowNote = () => Date.now() - t0 > 45000 ? `<div class="ask-slow">Still working. Without a graphics card the AI runs on the processor, so an answer can take a few minutes. A smaller model (top right) is faster.</div>` : "";
   const paint = live => { out.innerHTML = stepsHtml() + (text ? askMd(text) : "") +
-    (live ? `<div class="ask-steps-live"><span class="ask-dots"><i></i><i></i><i></i></span><span>${esc(live)}</span></div>` : "");
+    (live ? `<div class="ask-steps-live"><span class="ask-dots"><i></i><i></i><i></i></span><span>${esc(live)}</span><span class="ask-time">${clock()}</span></div>${slowNote()}` : "");
     $("askLog").scrollTop = $("askLog").scrollHeight; };
+  paint("Thinking…");
+  const ticker = setInterval(() => { const t = out.querySelector(".ask-time"); if (t) t.textContent = clock();
+    if (!out.querySelector(".ask-slow") && out.querySelector(".ask-steps-live") && Date.now() - t0 > 45000) out.querySelector(".ask-steps-live").insertAdjacentHTML("afterend", slowNote()); }, 1000);
   try {
     await askStream("/api/ask", { messages: ASK.msgs }, ev => {
       if (ev.type === "tool") { text = ""; steps.push(TOOL_LABEL[ev.name] || ev.name); paint("Thinking…"); }
-      else if (ev.type === "token") { text += ev.text; paint(); }
+      else if (ev.type === "token") { text += ev.text; paint("Writing…"); }
       else if (ev.type === "reset") { text = ""; paint("Thinking…"); }
       else if (ev.type === "done") { final = ev.text || text; text = final; paint(); }
       else if (ev.type === "error") { out.classList.add("err"); out.innerHTML = stepsHtml() + `<p>${esc(ev.message)}</p>`; askStatus(); }
@@ -1425,6 +1435,7 @@ async function askSend(q) {
     if (e.name === "AbortError") { final = text ? text + "\n\n(stopped)" : null; paint(); if (!text) out.innerHTML = stepsHtml() + `<p class="muted">Stopped.</p>`; }
     else { out.classList.add("err"); out.innerHTML = `<p>Couldn't reach PerfMon: ${esc(e.message)}</p>`; }
   }
+  clearInterval(ticker);
   if (final) ASK.msgs.push({ role: "assistant", content: final });
   else ASK.msgs.pop();  // keep the chat history clean for the next question
   ASK.busy = false; ASK.abort = null;
