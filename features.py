@@ -74,7 +74,9 @@ DEFAULTS = {
     "speedtest_auto": 0,          # hours between automatic speed tests: 0 (off), 6 or 24
     "remote": {"enabled": False, "port": 8766, "token": ""},
     "peers": [],                  # [{"name", "url"}] other PCs running PerfMon remote view
-    "assistant": {"model": "qwen3:4b"},  # Ask PerfMon: the local Ollama model to use
+    # Ask PerfMon: the local Ollama model to use; "chosen" once the user picks one (until then the
+    # app's current default is used, so a better default reaches people who never changed it)
+    "assistant": {"model": "qwen3:1.7b", "chosen": False},
 }
 
 
@@ -88,6 +90,8 @@ class Settings:
             self._merge(self.data, saved)
         except (OSError, ValueError):
             pass
+        if not self.data["assistant"].get("chosen"):
+            self.data["assistant"]["model"] = DEFAULTS["assistant"]["model"]
         if not self.data["remote"]["token"]:
             self.data["remote"]["token"] = secrets.token_urlsafe(18)
             self.save()
@@ -142,7 +146,7 @@ class Settings:
             clean["remote"] = cr
         a = patch.get("assistant")
         if isinstance(a, dict) and isinstance(a.get("model"), str) and re.fullmatch(r"[\w.\-:/]{1,80}", a["model"]):
-            clean["assistant"] = {"model": a["model"]}
+            clean["assistant"] = {"model": a["model"], "chosen": True}
         with self.lock:
             self._merge(self.data, clean)
             self.save()
