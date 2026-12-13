@@ -96,6 +96,9 @@ def test_answer_uses_live_data_in_one_model_call():
     snap = dict(SNAP, procs_cpu=[{"pid": 5, "name": "llama-server.exe", "cpu": 60.0, "mem": 4e9}])
     chat, seen = fake_chat([("Ollama is the AI itself; CPU is 87%.", [])])
     evs = list(assistant.ask("m", [{"role": "user", "content": "why slow?"}], tools(snap=snap), {"cpu": "i5"}, chat=chat))
+    assert evs[1]["type"] == "facts" and evs[1]["items"][0].startswith("CPU 87% · memory 91%")
+    assert "llama-server" not in " ".join(evs[1]["items"])  # the AI itself is never named as a culprit
+    del evs[1]
     assert evs == [{"type": "tool", "name": "get_live_status"},
                    {"type": "token", "text": "Ollama is the AI itself; CPU is 87%."},
                    {"type": "done", "text": "Ollama is the AI itself; CPU is 87%."}]
@@ -261,3 +264,24 @@ def test_ollama_not_running(monkeypatch):
     monkeypatch.setattr(assistant, "OLLAMA_URL", "http://127.0.0.1:9")
     st = assistant.status("qwen3:4b")
     assert not st["running"] and "isn't running" in st["error"]
+
+
+def test_key_facts_name_the_answer():
+    t = tools()
+    hist = t.run("get_history", {"hours_ago_start": 48, "hours_ago_end": 24})
+    f = assistant.key_facts("get_history", {}, hist)
+    assert "Most memory: Teams.exe 900 MB" in f
+    crashes = {"summary": "", "system_events": [{"when": "12 Dec 14:04", "kind": "bsod", "text": "Blue screen."}],
+               "app_crashes": [{"app": "PerfMon.exe", "kind": "crash", "count": 2, "last": "12 Dec 14:04"}]}
+    assert assistant.key_facts("get_crashes", {}, crashes) == [
+        "Blue screen (12 Dec 14:04)", "PerfMon.exe crashed 2 times (last 12 Dec 14:04)"]
+    assert assistant.key_facts("get_startup_apps", {}, t.run("get_startup_apps", {}))[0] == "1 of 1 startup apps are on"
+
+
+def test_sinhala_questions_get_an_english_gloss():
+    assert "too hot" in assistant.english_gloss("මගේ PC එක රත් වෙලාද?")
+    assert assistant.english_gloss("Is my PC hot?") == ""
+    chat, seen = fake_chat([("ok", [])])
+    evs = list(assistant.ask("m", [{"role": "user", "content": "PC එක හෙමින්ද?"}], tools(), {}, chat=chat))
+    assert "(In English: Why is the PC slow?)" in seen[0][0][-1]["content"]
+    assert any(e["type"] == "facts" for e in evs)

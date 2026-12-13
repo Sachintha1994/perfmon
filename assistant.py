@@ -333,7 +333,7 @@ _SINHALA = re.compile(r"[඀-෿]")
 TOPICS = (  # (tool, args or None for "work them out", words that ask for it) - English, Sinhala, Singlish
     ("get_history", None, r"yesterday|last (night|week|month|\d+ ?(hours?|days?))|past|earlier|history|"
                           r"today|this morning|ago|\bweek\b|ඊයේ|ඊයෙ|අද|පහුගිය|කලින්|iye|\bada\b|giya"),
-    ("get_crashes", {}, r"crash|blue ?screen|bsod|freez|hang|froze|shut ?down|restart|reboot|error|"
+    ("get_crashes", {}, r"crash|කඩා|වැටුණ|blue ?screen|bsod|freez|hang|froze|shut ?down|restart|reboot|error|"
                         r"not responding|ක්‍රෑෂ්|crash|hira|nawatun"),
     ("get_startup_apps", {}, r"start ?up|boot|start with windows|on startup|ආරම්භ|startup"),
     ("get_storage", {}, r"disk|drive|storage|space|ssd|hdd|\bfull\b|\bc:|clean ?up|ඉඩ|disk|ida"),
@@ -341,7 +341,17 @@ TOPICS = (  # (tool, args or None for "work them out", words that ask for it) - 
     ("get_top_apps", {"resource": "network"}, r"network|internet|wi-?fi|download|upload|data usage|bandwidth|"
                                               r"ජාල|net eka"),
     ("get_top_apps", {"resource": "gpu"}, r"\bgpu\b|graphics|video card|ග්‍රැෆික්"),
-    ("get_health", {}, r"health|overall|score|battery|condition|okay|ok\b|සෞඛ්‍ය|හොඳ|battery|hondada"),
+    ("get_health", {}, r"health|overall|score|battery|condition|okay|ok\b|සෞඛ්‍ය|හොඳ|බැටරි|hondada"),
+)
+# What a Sinhala / Singlish question is about, in English, so a small model understands it
+INTENTS = (
+    (r"රත්|උෂ්ණ|රස්නෙ|රස්නය|\brath|heat|hot\b|temperature", "Is the PC too hot? Give the CPU temperature."),
+    (r"හෙමින්|slow|හිර වෙ|lag|ස්ලෝ", "Why is the PC slow?"),
+    (r"මතක|\bram\b|memory", "Which apps use the most memory?"),
+    (r"කඩා|crash|වැටුණ", "Have any apps or Windows crashed recently? Name them."),
+    (r"බැටරි|battery", "How is the battery?"),
+    (r"ඉඩ|storage|disk", "How much free disk space is there?"),
+    (r"startup|ආරම්භ", "Which startup apps could be turned off?"),
 )
 STEP_LABEL = {"get_live_status": "live readings", "get_history": "history", "get_crashes": "event log",
               "get_startup_apps": "startup apps", "get_storage": "drives", "get_top_apps": "busiest apps",
@@ -394,6 +404,76 @@ def pick_data(question):
     return calls
 
 
+def english_gloss(question):
+    """For a Sinhala question, what it most likely asks, in English ("" if it isn't Sinhala)."""
+    if not _SINHALA.search(question):
+        return ""
+    q = question.lower()
+    return " ".join(g for words, g in INTENTS if re.search(words, q)) or "How is the PC doing right now?"
+
+
+def _c(v):
+    return "–" if v is None else f"{v:.0f} °C"
+
+
+def key_facts(name, args, r):
+    """The few numbers and names that answer a question, worked out by PerfMon itself and shown
+    above the model's answer, so they are right even when a small model leaves them out."""
+    if not isinstance(r, dict) or "error" in r:
+        return [] if not isinstance(r, list) else _startup_facts(r)
+    strip = lambda n: str(n).split(" (")[0]  # noqa: E731  drop our "(part of PerfMon…)" labels
+    if name == "get_live_status":
+        t = r.get("temps_c") if isinstance(r.get("temps_c"), dict) else {}
+        out = [f"CPU {r['cpu_pct']:.0f}% · memory {r['memory_pct']:.0f}% "
+               f"({r['memory_used_gb']} of {r['memory_total_gb']} GB)"
+               + (f" · CPU {_c(t.get('cpu'))}" if t.get("cpu") is not None else "")
+               + (" · throttling" if r.get("throttling") else "")]
+        def firsts(apps):  # one entry per app name, and never PerfMon's own or the AI's processes
+            seen = set()
+            return [a for a in apps if "(" not in a["name"] and not (a["name"] in seen or seen.add(a["name"]))][:2]
+        busy, mem = firsts(r.get("top_cpu", [])), firsts(r.get("top_memory", []))
+        if busy:
+            out.append("Most CPU now: " + ", ".join(f"{a['name']} {a['cpu_pct']:.0f}%" for a in busy))
+        if mem:
+            out.append("Most memory now: " + ", ".join(f"{a['name']} {a['memory_mb']:,} MB" for a in mem))
+        return out
+    if name == "get_history":
+        if "period" not in r:
+            return [r.get("note", "")]
+        out = [f"{r['period']}: CPU avg {r['cpu_avg_pct'] or 0:.0f}% · memory peak {r['memory_peak_pct'] or 0:.0f}%"
+               + (f" · CPU peak {_c(r['cpu_temp_peak_c'])}" if r.get("cpu_temp_peak_c") is not None else "")]
+        if r.get("most_memory_apps"):
+            out.append("Most memory: " + ", ".join(f"{strip(a['name'])} {a['peak_memory_mb']:,} MB"
+                                                   for a in r["most_memory_apps"][:3]))
+        if r.get("most_cpu_apps"):
+            out.append("Most CPU: " + ", ".join(f"{strip(a['name'])} {a['avg_cpu_pct']:.0f}%"
+                                                for a in r["most_cpu_apps"][:3]))
+        return out
+    if name == "get_crashes":
+        items = [f"{e['text'].rstrip('.')} ({e['when']})" for e in r.get("system_events", [])[:2]]
+        items += [f"{a['app']} {'froze' if a['kind'] == 'hang' else 'crashed'}"
+                  f"{' ' + str(a['count']) + ' times' if a['count'] > 1 else ''} (last {a['last']})"
+                  for a in r.get("app_crashes", [])[:4]]
+        return items or ["No crashes in the last 30 days"]
+    if name == "get_storage":
+        return [f"Drive {d['drive'].rstrip(chr(92))} {d['free_gb']} GB free of {d['total_gb']} GB"
+                for d in r.get("drives", [])]
+    if name == "get_health":
+        tips = r.get("tips") or []
+        return [f"Health score {r.get('score')}/100"] + [t["text"] for t in tips[:2]]
+    if name == "get_top_apps":
+        return [f"{args.get('resource', '').title()}: " + ", ".join(strip(a["name"]) for a in r.get("apps", [])[:3])] \
+            if r.get("apps") else []
+    return []
+
+
+def _startup_facts(apps):
+    on = [a for a in apps if a.get("enabled")]
+    heavy = sorted((a for a in on if a.get("memory_mb")), key=lambda a: -a["memory_mb"])[:3]
+    return [f"{len(on)} of {len(apps)} startup apps are on"] + (
+        ["Heaviest: " + ", ".join(f"{a['name']} {a['memory_mb']:,} MB" for a in heavy)] if heavy else [])
+
+
 def build_prompt(question, data, info):
     lt = time.localtime()
     pc = ", ".join(str(x) for x in (info.get("cpu"), info.get("os"),
@@ -409,7 +489,8 @@ def build_prompt(question, data, info):
     # small local models write broken Sinhala, so a Sinhala question gets a plain English answer
     lang = ("simple English (the question is in Sinhala; first restate it in English in a few words)"
             if _SINHALA.search(question) else "the same language as the question")
-    parts.append(f"Question: {question}\nAnswer in {lang}.")
+    gloss = english_gloss(question)
+    parts.append(f"Question: {question}" + (f"\n(In English: {gloss})" if gloss else "") + f"\nAnswer in {lang}.")
     return "\n\n".join(parts)
 
 
@@ -439,6 +520,11 @@ def ask(model, history, tools, info, chat=None, cancel=None):
     for name, args in pick_data(question):
         yield {"type": "tool", "name": name}
         data.append((name, args, tools.run(name, args)))
+    # live numbers only when the question is about right now; otherwise the topic's own facts
+    shown = data if len(data) == 1 else data[1:]
+    facts = [f for name, args, r in shown for f in key_facts(name, args, r) if f]
+    if facts:
+        yield {"type": "facts", "items": facts}
     # earlier turns as plain text (their data isn't repeated: it keeps the prompt, and the wait, short)
     msgs = [{"role": "system", "content": SYSTEM}] + history[-(MAX_HISTORY // 2):-1]
     msgs.append({"role": "user", "content": build_prompt(question, data, info)})
