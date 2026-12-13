@@ -30,8 +30,10 @@ from pathlib import Path
 import psutil
 
 import features
+import titlebar
 
 APP_NAME = "PerfMon"
+MAIN_TITLE = f"{APP_NAME} — Performance Monitor"
 APP_VERSION = "1.5.4"
 HOST, PORT = "127.0.0.1", 8765
 INTERVAL = 1.0          # seconds between samples
@@ -1110,6 +1112,12 @@ class Handler(BaseHTTPRequestHandler):
             settings.update(body)
             apply_settings()
             return self._json({"ok": True})
+        if route == "/api/titlebar":  # page tells us its colours so the native title bar matches
+            if main_window is None:
+                return self._json({"ok": False})
+            dark = body.get("dark")
+            return self._json({"ok": titlebar.apply(MAIN_TITLE, body.get("bg"), body.get("fg"),
+                                                    dark if isinstance(dark, bool) else None)})
         if route == "/api/proc/kill":
             ok, msg = features.end_task(body.get("pid"))
             return self._json({"ok": ok, "message": msg}, 200 if ok else 400)
@@ -1442,7 +1450,7 @@ def main():
             # open maximized: always fits the screen, whatever the display scaling
             global window_hidden
             window_hidden = minimized
-            main_window = webview.create_window(f"{APP_NAME} — Performance Monitor", url,
+            main_window = webview.create_window(MAIN_TITLE, url,
                                                 width=1440, height=900, min_size=(980, 600), maximized=True,
                                                 hidden=minimized, background_color="#070707")
 
@@ -1471,6 +1479,8 @@ def main():
                 threading.Thread(target=quit_app, kwargs={"from_close_event": True}, daemon=True).start()
                 return None
             main_window.events.closing += on_closing
+            # dark title bar from the first frame; the page then sends its exact colours
+            main_window.events.shown += lambda: titlebar.apply(MAIN_TITLE, **titlebar.DEFAULT)
             webview.start()
             quit_app()
             return
