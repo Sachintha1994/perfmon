@@ -1354,7 +1354,7 @@ function askBubble(role, html) {
   $("askLog").appendChild(el); $("askLog").scrollTop = $("askLog").scrollHeight;
   return el;
 }
-const ASK_HINT = { "qwen3:1.7b": " · fastest", "llama3.2:3b": " · fast", "qwen3:4b": " · balanced", "qwen3:8b": " · best, needs a graphics card" };
+const ASK_HINT = { "qwen3:1.7b": " · fastest", "llama3.2:3b": " · fast", "qwen3:4b": " · better, needs a graphics card", "qwen3:8b": " · best, needs a graphics card" };
 async function askStatus() {
   let st; try { st = await getJ("/api/ask/status"); } catch {
     if (!$("askModel").options.length && cfg.assistant) $("askModel").innerHTML = `<option>${esc(cfg.assistant.model)}</option>`;
