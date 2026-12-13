@@ -1456,5 +1456,32 @@ $("askStop").onclick = () => ASK.abort?.abort();
 document.querySelectorAll(".ask-chips button").forEach(b => b.onclick = () => askSend(b.dataset.q));
 $("askClear").onclick = e => { e.preventDefault(); if (ASK.busy) return; ASK.msgs = [];
   $("askLog").querySelectorAll(".ask-msg").forEach(x => x.remove()); $("askHello").hidden = false; };
+// A themed drop-down over a hidden native <select>: the native list ignores the app's colours in WebView2
+function fancySelect(sel) {
+  const wrap = document.createElement("div"); wrap.className = "fsel";
+  wrap.innerHTML = `<button type="button" class="fsel-btn" aria-haspopup="listbox" aria-expanded="false"><span></span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg></button><div class="fsel-list" role="listbox" hidden></div>`;
+  sel.after(wrap); sel.hidden = true; wrap.prepend(sel);
+  const btn = wrap.querySelector(".fsel-btn"), list = wrap.querySelector(".fsel-list");
+  btn.setAttribute("aria-label", sel.getAttribute("aria-label") || "");
+  const render = () => {
+    btn.firstChild.textContent = sel.selectedOptions[0]?.textContent || "–";
+    list.innerHTML = [...sel.options].map((o, i) => { const [name, ...rest] = o.textContent.split(/ (?=· |\()/);
+      return `<div class="fsel-opt${o.selected ? " on" : ""}" role="option" tabindex="-1" aria-selected="${o.selected}" data-i="${i}"><b>${esc(name)}</b><span>${esc(rest.join(" ").replace(/^· /, ""))}</span></div>`; }).join("");
+  };
+  const close = () => { list.hidden = true; btn.setAttribute("aria-expanded", "false"); };
+  const pick = i => { if (sel.selectedIndex !== i) { sel.selectedIndex = i; sel.dispatchEvent(new Event("change")); } render(); close(); btn.focus(); };
+  btn.onclick = () => { if (!list.hidden) return close(); render(); list.hidden = false; btn.setAttribute("aria-expanded", "true");
+    (list.querySelector(".on") || list.firstChild)?.focus(); };
+  list.onclick = e => { const o = e.target.closest(".fsel-opt"); if (o) pick(+o.dataset.i); };
+  list.onkeydown = e => { const o = document.activeElement.closest?.(".fsel-opt"); if (!o) return;
+    if (e.key === "ArrowDown") { e.preventDefault(); o.nextElementSibling?.focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); o.previousElementSibling?.focus(); }
+    else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(+o.dataset.i); }
+    else if (e.key === "Escape") { close(); btn.focus(); } };
+  document.addEventListener("click", e => { if (!wrap.contains(e.target)) close(); });
+  new MutationObserver(render).observe(sel, { childList: true });
+  render();
+}
+fancySelect($("askModel"));
 $("askModel").onchange = async e => { await post("/api/settings", { assistant: { model: e.target.value } }); askStatus(); };
 PAGE_LOAD.ask = () => { askStatus(); setTimeout(() => $("askInput").focus(), 50); };
