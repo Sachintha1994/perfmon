@@ -590,3 +590,9 @@ a[data-goto] { text-decoration: none; color: inherit; } a.muted[data-goto] { col
 #askNote a { color: var(--acc-a); }
 .ask-time { font-family: var(--mono); font-size: 11px; opacity: .8; }
 .ask-slow { font-size: 11.5px; color: var(--ink-3); margin-top: 6px; max-width: 520px; }
+
+/* Native drop-down lists: follow the theme (the open list was white with pale text in dark mode) */
+:root { color-scheme: dark; } :root[data-theme="light"] { color-scheme: light; }
+select option, select optgroup { background: var(--panel-solid); color: var(--ink); }
+select option:checked { background: var(--acc-soft); color: var(--ink); }
+select option:disabled { color: var(--ink-3); }
