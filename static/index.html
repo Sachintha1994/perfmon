@@ -353,6 +353,7 @@
   <section class="page" id="p-history">
     <div class="page-head">
       <div><h1>History</h1><p id="histSub">Saved every 10 seconds, kept for 7 days</p></div>
+      <button id="weeklyBtn" data-local>Weekly report</button>
       <div class="seg" id="rangeSeg"><button data-h="1">1 hour</button><button class="on" data-h="24">24 hours</button><button data-h="168">7 days</button><button data-h="720">30 days</button></div>
     </div>
     <div class="grid">
@@ -380,6 +381,8 @@
           <div class="c6"><div class="label muted" style="margin-bottom:6px">Recent times on battery</div><div class="list" id="batSessions"></div></div>
           <div class="c6"><div class="label muted" style="margin-bottom:6px">Battery capacity over time</div><div class="chart" id="cBatCap"></div></div>
         </div></div>
+      <div class="card c12"><div class="card-h"><h3>What happened?</h3><span class="muted" id="spikeMeta">times the CPU or memory ran high, and which apps were busy</span></div>
+        <div class="list" id="spikeList"></div></div>
       <div class="card c6"><div class="card-h"><h3>Hungriest apps</h3><span class="muted">average CPU over the period</span></div><div class="list" id="sumApps"></div></div>
       <div class="card c6"><div class="card-h"><h3>Alerts &amp; activity</h3><span class="muted" id="sumEvMeta"></span></div><div class="list" id="sumEvents"></div></div>
     </div>
@@ -516,7 +519,18 @@
           <label>A drive has less than (GB free)</label><input type="number" id="alDisk" min="1" max="500">
           <label>Battery at or below (%) on battery</label><input type="number" id="alBat" min="5" max="50">
           <label>CPU is throttling</label><label class="switch"><input type="checkbox" id="alThrottle"><i></i></label>
+          <label>Weekly report notice<small>On Monday mornings, when last week's report is ready.</small></label><label class="switch"><input type="checkbox" id="setWeekly"><i></i></label>
         </div>
+        <div class="card-h" style="margin-top:18px"><h3>Your own alerts</h3><span class="muted" id="ruleMeta"></span></div>
+        <div class="list" id="ruleList"></div>
+        <div class="toolbar rule-add">
+          <select id="ruleMetric" aria-label="What to watch"><option value="app_mem">An app's memory (GB)</option><option value="app_cpu">An app's CPU (%)</option>
+            <option value="cpu">Total CPU (%)</option><option value="mem">Total memory (%)</option><option value="cpu_temp">CPU temperature (°C)</option><option value="gpu_temp">GPU temperature (°C)</option></select>
+          <input type="text" id="ruleApp" placeholder="chrome.exe" aria-label="App name" style="width:130px">
+          <span class="muted">above</span><input type="number" id="ruleValue" value="4" step="any" aria-label="Limit" style="width:70px">
+          <span class="muted">for</span><input type="number" id="ruleMins" value="1" min="0" max="60" aria-label="Minutes" style="width:56px"><span class="muted">min</span>
+          <button class="cta" id="ruleAdd">Add alert</button></div>
+        <p class="note" id="ruleMsg">App alerts add up every window of that app. Use the name from the Processes page.</p>
         <div class="card-h" style="margin-top:18px"><h3>Recent alerts</h3><button class="small" id="alTest">Send test alert</button></div><div class="list" id="alRecent"></div></div>
       <div class="card c12"><div class="card-h"><h3>Remote view</h3><label class="switch"><input type="checkbox" id="remEnabled"><i></i></label></div>
         <p class="muted" style="margin-top:0">Lets you open this dashboard from your phone or another PC on the same network, <b>read-only</b>: nobody can end apps, change settings or see your files. Anyone with the link can view it, so only share it with people you trust. Windows may ask to allow PerfMon through the firewall; choose <b>Private networks</b>.</p>
