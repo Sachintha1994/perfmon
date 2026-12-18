@@ -251,6 +251,7 @@ const redrawAll = () => Object.values(charts).forEach(c => c.draw());
 
 // navigation
 function go(page) {
+  if (page === "ask") { openAsk(true); page = document.querySelector(".page.on")?.id.slice(2) || "overview"; }  // old #ask links open the chat
   if (!document.getElementById("p-" + page)) page = "overview";
   history.replaceState(null, "", "#" + page);
   document.querySelectorAll("#nav a").forEach(a => { const on = a.dataset.page === page; a.classList.toggle("on", on);
@@ -1626,4 +1627,13 @@ function fancySelect(sel) {
 }
 fancySelect($("askModel"));
 $("askModel").onchange = async e => { await post("/api/settings", { assistant: { model: e.target.value } }); askStatus(); };
-PAGE_LOAD.ask = () => { askStatus(); setTimeout(() => $("askInput").focus(), 50); };
+// Ask PerfMon opens as a floating chat over any page (the round button, bottom right)
+function openAsk(on = $("askPanel").hidden) {
+  if (document.body.classList.contains("remote")) return;
+  $("askPanel").hidden = !on; document.body.classList.toggle("ask-open", on);
+  $("askFab").setAttribute("aria-expanded", String(on));
+  if (on) { askStatus(); setTimeout(() => $("askInput").focus(), 50); } else $("askFab").focus();
+}
+$("askFab").onclick = () => openAsk();
+$("askClose").onclick = () => openAsk(false);
+addEventListener("keydown", e => { if (e.key === "Escape" && !$("askPanel").hidden) openAsk(false); });
