@@ -1108,6 +1108,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(features.windows_events(force="force" in q))
         elif path == "/api/startup":
             self._json(features.startup_apps())
+        elif path == "/api/spikes":
+            self._json(store.spikes(max(1, min(_qnum(q, "hours", 24), 24 * 30))))
         elif path == "/api/troubleshoot":
             self._json(run_troubleshooter())
         elif path == "/api/cleanup":
@@ -1230,7 +1232,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"started": ok}, 202 if ok else 409)
         if route == "/api/export":
             try:
-                if body.get("kind") == "csv":
+                if body.get("kind") == "weekly":
+                    path = weekly_report()
+                    webbrowser.open(path.as_uri())
+                elif body.get("kind") == "csv":
                     path = features.export_csv(store, max(1, min(float(body.get("hours", 24)), 24 * 30)))
                     features.reveal(path)
                 else:
@@ -1324,6 +1329,33 @@ def make_server():
 
 
 remote_server = None
+
+
+def weekly_report():
+    return features.weekly_report_html(features.weekly_data(store, current_health(), features._EV_CACHE["data"]),
+                                       platform.node())
+
+
+WEEKLY_MARK = DATA_DIR / "weekly-report.txt"
+
+
+def weekly_scheduler():
+    """On Mondays (from 9:00) tells the user once that last week's report is ready."""
+    time.sleep(300)
+    while True:
+        try:
+            lt = time.localtime()
+            week = time.strftime("%G-W%V", lt)
+            done = WEEKLY_MARK.read_text(encoding="utf-8").strip() if WEEKLY_MARK.exists() else ""
+            if settings.get("weekly_report") and lt.tm_wday == 0 and lt.tm_hour >= 9 and done != week:
+                WEEKLY_MARK.write_text(week, encoding="utf-8")
+                s = store.summary(168)
+                if s["samples"]:
+                    notify("Your weekly PC report is ready",
+                           f"Average CPU {s['cpu_avg']:.0f}%, memory {s['mem_avg']:.0f}%. Open it from History → Weekly report.")
+        except Exception:
+            pass
+        time.sleep(600)
 
 
 def speedtest_scheduler():
@@ -1510,6 +1542,7 @@ def main():
     if features.SpeedTest.state["result"]:  # results saved before history existed
         store.add_speedtest(features.SpeedTest.state["result"])
     threading.Thread(target=speedtest_scheduler, daemon=True, name="speedtest-auto").start()
+    threading.Thread(target=weekly_scheduler, daemon=True, name="weekly-report").start()
     alerts = features.Alerts(settings, store, notify)
     netq = features.NetQuality(settings)
     netq.start()
