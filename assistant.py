@@ -474,6 +474,87 @@ def _startup_facts(apps):
         ["Heaviest: " + ", ".join(f"{a['name']} {a['memory_mb']:,} MB" for a in heavy)] if heavy else [])
 
 
+# --------------------------------------------------------------------------- #
+# Fact check: small models often get numbers wrong, so a sentence with a number that
+# isn't in PerfMon's data (or close to one) is taken out of the answer.
+# --------------------------------------------------------------------------- #
+_NUM_UNIT = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(%|percent|gb|mb|°\s*c|degrees|c\b)", re.I)
+_SENT = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9*\-])|\n+")
+
+
+def known_numbers(data):
+    """Every number in the data the model was given, with GB/MB conversions."""
+    nums = set()
+
+    def walk(v):
+        if isinstance(v, bool):
+            return
+        if isinstance(v, (int, float)):
+            nums.add(float(v))
+        elif isinstance(v, str):
+            for m in re.finditer(r"\d+(?:\.\d+)?", v.replace(",", "")):
+                nums.add(float(m.group()))
+        elif isinstance(v, dict):
+            for x in v.values():
+                walk(x)
+        elif isinstance(v, (list, tuple)):
+            for x in v:
+                walk(x)
+    walk([r for _, _, r in data])
+    nums |= {80.0, 85.0, 90.0, 100.0}  # the normal ranges named in SYSTEM
+    extra = set()
+    for n in nums:
+        extra |= {n / 1024, n * 1024, n / 1000, n * 1000}
+    return nums | extra
+
+
+def _supported(value, nums):
+    return any(abs(value - n) <= max(1.5, abs(n) * 0.03) for n in nums)
+
+
+def fact_check(text, data):
+    """(checked text, number of sentences removed). Sentences whose numbers can't be found in
+    PerfMon's data are dropped; everything else is kept as written."""
+    nums = known_numbers(data)
+    kept, removed = [], 0
+    for line in text.split("\n"):
+        parts = [p for p in _SENT.split(line) if p is not None]
+        good = []
+        for sent in parts:
+            bad = [m for m in _NUM_UNIT.finditer(sent)
+                   if not _supported(float(m.group(1).replace(",", "")), nums)]
+            if bad:
+                removed += 1
+            else:
+                good.append(sent)
+        if good or not parts:
+            kept.append(" ".join(good))
+    out = re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
+    return out, removed
+
+
+# --------------------------------------------------------------------------- #
+# Sinhala: PerfMon's own facts, translated with fixed phrases (always correct), because
+# small local models write broken Sinhala.
+# --------------------------------------------------------------------------- #
+SI_PHRASES = [
+    ("Most CPU now:", "දැන් වැඩිපුරම CPU පාවිච්චි කරන්නේ:"), ("Most memory now:", "දැන් වැඩිපුරම RAM පාවිච්චි කරන්නේ:"),
+    ("Most memory:", "වැඩිපුරම RAM:"), ("Most CPU:", "වැඩිපුරම CPU:"), ("memory peak", "RAM උපරිමය"),
+    ("CPU avg", "CPU සාමාන්‍යය"), ("CPU peak", "CPU උපරිම උෂ්ණත්වය"), ("throttling", "CPU එක වේගය අඩු කරනවා (throttling)"),
+    ("Health score", "සෞඛ්‍ය ලකුණු"), ("No crashes in the last 30 days", "පහුගිය දින 30 තුළ crashes නෑ"),
+    ("startup apps are on", "startup apps on කරලා තියෙනවා"), ("Heaviest:", "බරම ඒවා:"),
+    (" GB free of ", " GB නිදහස්, මුළු "), ("Drive ", "Drive "), (" of ", " න් "), (" memory ", " RAM "),
+    ("yesterday", "ඊයේ"), ("today", "අද"), ("the last 24 hours", "පහුගිය පැය 24"), ("the last 7 days", "පහුගිය දින 7"),
+    ("the last 30 days", "පහුගිය දින 30"), ("froze", "හිර වුණා"), ("crashed", "crash වුණා"), (" times", " වතාවක්"),
+]
+
+
+def to_sinhala(fact):
+    for en, si in SI_PHRASES:
+        fact = fact.replace(en, si)
+    return fact
+
+
 def build_prompt(question, data, info):
     lt = time.localtime()
     pc = ", ".join(str(x) for x in (info.get("cpu"), info.get("os"),
@@ -523,8 +604,9 @@ def ask(model, history, tools, info, chat=None, cancel=None):
     # live numbers only when the question is about right now; otherwise the topic's own facts
     shown = data if len(data) == 1 else data[1:]
     facts = [f for name, args, r in shown for f in key_facts(name, args, r) if f]
+    sinhala = bool(_SINHALA.search(question))
     if facts:
-        yield {"type": "facts", "items": facts}
+        yield {"type": "facts", "items": [to_sinhala(f) for f in facts] if sinhala else facts, "sinhala": sinhala}
     # earlier turns as plain text (their data isn't repeated: it keeps the prompt, and the wait, short)
     msgs = [{"role": "system", "content": SYSTEM}] + history[-(MAX_HISTORY // 2):-1]
     msgs.append({"role": "user", "content": build_prompt(question, data, info)})
@@ -537,7 +619,8 @@ def ask(model, history, tools, info, chat=None, cancel=None):
                 yield {"type": "thinking"}
             else:
                 final = val
-        yield {"type": "done", "text": final["content"] if final else ""}
+        text, removed = fact_check(strip_think(final["content"]) if final else "", data)
+        yield {"type": "done", "text": text, "removed": removed}
     except OllamaError as e:
         if not (cancel and cancel.cancelled):
             yield {"type": "error", "message": str(e)}

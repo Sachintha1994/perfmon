@@ -426,8 +426,9 @@
       <div class="card c4"><div class="card-h"><h3>Startup time</h3><span class="muted">power on → sign-in screen</span></div>
         <div class="stats" id="bootStats"></div><div class="list" id="bootList"></div></div>
       <div class="card c8"><div class="card-h"><h3>Startup apps</h3><span class="muted" id="suMeta">–</span></div>
-        <table><thead><tr><th>App</th><th>For</th><th class="n">Running now</th><th class="n">Starts with Windows</th></tr></thead><tbody id="suRows"></tbody></table>
-        <p class="note" id="suMsg">Turning an app off here works like Task Manager: it stays installed but no longer starts when you sign in.</p></div>
+        <table><thead><tr><th>App</th><th>Startup impact</th><th>For</th><th class="n">Running now</th><th class="n">Starts with Windows</th></tr></thead><tbody id="suRows"></tbody></table>
+        <p class="note" id="suMsg">Turning an app off here works like Task Manager: it stays installed but no longer starts when you sign in.</p>
+        <p class="note">Startup impact is how much CPU and disk the app used while Windows was starting (High: over 1 s of CPU or 3 MB of disk). "Not measured" means PerfMon wasn't running then, or the app didn't start.</p></div>
       <div class="card c6"><div class="card-h"><h3>Crashes &amp; unexpected shutdowns</h3><span class="muted">last 30 days</span></div><div class="list" id="evList"></div></div>
       <div class="card c6"><div class="card-h"><h3>Apps that crashed or froze</h3><span class="muted">last 30 days</span></div>
         <table><thead><tr><th>App</th><th>What</th><th class="n">Times</th><th class="n">Last</th></tr></thead><tbody id="crashRows"></tbody></table></div>
@@ -444,7 +445,7 @@
         <p class="note">PerfMon only suggests fixes. Nothing is closed or changed until you press a button.</p></div>
       <div class="card c6"><div class="card-h"><h3>Cleanup</h3><span class="muted" id="clMeta">–</span></div>
         <div class="list" id="clList"></div>
-        <div class="toolbar" style="margin:12px 0 0"><button id="clScan">Scan again</button><button class="cta" id="clRun" disabled>Clean selected</button></div>
+        <div class="toolbar" style="margin:12px 0 0"><button class="cta" id="clOne" disabled>One-click clean</button><button id="clScan">Scan again</button><button id="clRun" disabled>Clean selected</button></div>
         <p class="note" id="clMsg">Only files untouched for at least a day are removed. Files in use are skipped.</p></div>
       <div class="card c6"><div class="card-h"><h3>Power plan</h3><span class="muted">Windows power mode</span></div>
         <div class="list" id="ppList"></div>

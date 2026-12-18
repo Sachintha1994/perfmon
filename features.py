@@ -1147,6 +1147,53 @@ def _exe_of(cmd):
     return m.group(1) if m else ""
 
 
+IMPACT_RANK = {"High": 3, "Medium": 2, "Low": 1, "Not measured": 0}
+
+
+def startup_impact(cpu_s, read_bytes):
+    """Task Manager-style rating from what an app used while Windows was starting: High above
+    1 s of CPU or 3 MB read from disk, Low below 0.3 s and 0.3 MB, Medium in between."""
+    if cpu_s is None and read_bytes is None:
+        return "Not measured"
+    cpu_s, read_bytes = cpu_s or 0, read_bytes or 0
+    if cpu_s > 1 or read_bytes > 3e6:
+        return "High"
+    if cpu_s > 0.3 or read_bytes > 3e5:
+        return "Medium"
+    return "Low"
+
+
+def _boot_usage():
+    """CPU seconds and disk reads per exe name, for processes that started in the first 5 minutes
+    after boot. Counted only for the first 15 minutes after boot, while the totals still mostly
+    show start-up work; later the last measurement is kept."""
+    now, boot = time.time(), psutil.boot_time()
+    if now - boot > 15 * 60:
+        return _BOOT_USAGE.get(boot)
+    use = {}
+    for p in psutil.process_iter(["name", "create_time", "cpu_times"]):
+        try:
+            if p.info["create_time"] - boot > 300:
+                continue
+            n = (p.info["name"] or "").lower()
+            c = p.info["cpu_times"]
+            try:
+                rb = p.io_counters().read_bytes
+            except (psutil.AccessDenied, AttributeError):
+                rb = 0
+            u = use.setdefault(n, [0.0, 0])
+            u[0] += (c.user + c.system) if c else 0
+            u[1] += rb
+        except (psutil.NoSuchProcess, psutil.AccessDenied, TypeError):
+            pass
+    _BOOT_USAGE.clear()
+    _BOOT_USAGE[boot] = use
+    return use
+
+
+_BOOT_USAGE = {}
+
+
 def startup_apps():
     import winreg
     running = {}
@@ -1156,6 +1203,7 @@ def startup_apps():
             running[n] = running.get(n, 0) + (p.info["memory_info"].rss if p.info["memory_info"] else 0)
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             pass
+    boot = _boot_usage()
     items = []
     for src, root, path, aroot, akey, kind in _startup_sources():
         entries = []
@@ -1183,8 +1231,9 @@ def startup_apps():
                           "command": cmd, "source": src, "enabled": _approved(winreg, aroot, akey, name),
                           "all_users": src not in ("HKCU", "user-folder"),
                           "running": exe in running, "mem": running.get(exe),
+                          "impact": startup_impact(*(boot[exe] if boot and exe in boot else (None, None))),
                           "icon": Icons.key(full) if full and os.path.exists(full) else None})
-    return sorted(items, key=lambda x: (not x["enabled"], x["name"].lower()))
+    return sorted(items, key=lambda x: (not x["enabled"], -IMPACT_RANK[x["impact"]], x["name"].lower()))
 
 
 def set_startup(item_id, enabled):
@@ -1371,14 +1420,33 @@ def recycle_bin_size():
     return 0, 0
 
 
+def _browser_caches(la, ra):
+    """Cache folders of Chromium browsers (every profile) and Firefox. Cookies, logins and
+    history live elsewhere, so only downloaded web content is removed."""
+    roots = []
+    for vendor in (("Google", "Chrome"), ("Microsoft", "Edge"), ("BraveSoftware", "Brave-Browser"), ("Vivaldi",)):
+        ud = la.joinpath(*vendor, "User Data")
+        if ud.is_dir():
+            for prof in ud.iterdir():
+                if prof.is_dir() and (prof.name == "Default" or prof.name.startswith("Profile ")):
+                    roots += [prof / "Cache", prof / "Code Cache", prof / "GPUCache"]
+    for base in (la / "Mozilla" / "Firefox" / "Profiles", ra / "Mozilla" / "Firefox" / "Profiles"):
+        if base.is_dir():
+            roots += [prof / "cache2" for prof in base.iterdir() if prof.is_dir()]
+    return roots
+
+
 def _clean_targets():
+    """(key, label, [folders]) for each kind of file that's safe to remove."""
     la = Path(os.environ.get("LOCALAPPDATA", ""))
+    ra = Path(os.environ.get("APPDATA", ""))
     return [
-        ("temp", "Your temporary files", Path(os.environ.get("TEMP", la / "Temp"))),
-        ("wintemp", "Windows temporary files", Path(os.environ.get("SystemRoot", r"C:\Windows")) / "Temp"),
-        ("dumps", "App crash dumps", la / "CrashDumps"),
-        ("wer", "Windows error reports", la / "Microsoft" / "Windows" / "WER"),
-        ("thumbs", "Thumbnail cache", la / "Microsoft" / "Windows" / "Explorer"),
+        ("temp", "Your temporary files", [Path(os.environ.get("TEMP", la / "Temp"))]),
+        ("wintemp", "Windows temporary files", [Path(os.environ.get("SystemRoot", r"C:\Windows")) / "Temp"]),
+        ("browser", "Browser cache (Chrome, Edge, Brave, Firefox)", _browser_caches(la, ra)),
+        ("dumps", "App crash dumps", [la / "CrashDumps"]),
+        ("wer", "Windows error reports", [la / "Microsoft" / "Windows" / "WER"]),
+        ("thumbs", "Thumbnail cache", [la / "Microsoft" / "Windows" / "Explorer"]),
     ]
 
 
@@ -1415,13 +1483,15 @@ class Cleanup:
     def _scan(cls):
         st = cls.state
         try:
-            for key, label, root in _clean_targets():
-                item = {"key": key, "label": label, "path": str(root), "size": 0, "files": 0}
+            for key, label, roots in _clean_targets():
+                item = {"key": key, "label": label, "path": str(roots[0]) if len(roots) == 1 else None,
+                        "size": 0, "files": 0}
                 st["items"].append(item)
-                if root.is_dir():
-                    for _, s in _files(root, key, 86400):
-                        item["size"] += s
-                        item["files"] += 1
+                for root in roots:
+                    if root.is_dir():
+                        for _, s in _files(root, key, 86400):
+                            item["size"] += s
+                            item["files"] += 1
             rb, rn = recycle_bin_size()
             st["items"].append({"key": "recycle", "label": "Recycle Bin", "path": None, "size": rb, "files": rn})
         finally:
@@ -1431,15 +1501,18 @@ class Cleanup:
 
 def cleanup_run(keys):
     freed, failed = 0, 0
-    for key, _, root in _clean_targets():
-        if key not in keys or not root.is_dir():
+    for key, _, roots in _clean_targets():
+        if key not in keys:
             continue
-        for p, s in list(_files(root, key, 86400)):  # only files untouched for a day
-            try:
-                os.remove(p)
-                freed += s
-            except OSError:
-                failed += 1  # in use or protected
+        for root in roots:
+            if not root.is_dir():
+                continue
+            for p, s in list(_files(root, key, 86400)):  # only files untouched for a day
+                try:
+                    os.remove(p)
+                    freed += s
+                except OSError:
+                    failed += 1  # in use or protected
     if "recycle" in keys:
         before, _ = recycle_bin_size()
         # SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND
