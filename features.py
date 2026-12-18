@@ -70,7 +70,8 @@ DEFAULTS = {
         "throttle": True,
     },
     "rules": [],                  # custom alert rules, see clean_rules()
-    "weekly_report": True,        # Monday notice that last week's report is ready
+    "weekly_report": True,
+    "data_cap": {"gb": 0, "day": 1},  # monthly internet allowance (0 = off) and the day it resets        # Monday notice that last week's report is ready
     "ping_host": "1.1.1.1",       # internet latency target ("" = gateway only)
     "history_days": 7,
     "speedtest_auto": 0,          # hours between automatic speed tests: 0 (off), 6 or 24
@@ -199,6 +200,14 @@ class Settings:
             clean["alerts"] = ca
         if isinstance(patch.get("rules"), list):
             clean["rules"] = clean_rules(patch["rules"])
+        dc = patch.get("data_cap")
+        if isinstance(dc, dict):
+            cd = {}
+            if isinstance(dc.get("gb"), (int, float)) and not isinstance(dc["gb"], bool) and 0 <= dc["gb"] <= 100000:
+                cd["gb"] = dc["gb"]
+            if isinstance(dc.get("day"), int) and not isinstance(dc["day"], bool) and 1 <= dc["day"] <= 28:
+                cd["day"] = dc["day"]
+            clean["data_cap"] = cd
         if isinstance(patch.get("weekly_report"), bool):
             clean["weekly_report"] = patch["weekly_report"]
         r = patch.get("remote")
@@ -266,6 +275,9 @@ class History:
             self.db.execute("CREATE TABLE IF NOT EXISTS apps (t INTEGER, name TEXT, cpu REAL, mem REAL)")
             self.db.execute("CREATE INDEX IF NOT EXISTS apps_t ON apps (t)")
             self.db.execute("CREATE TABLE IF NOT EXISTS events (t INTEGER, kind TEXT, text TEXT)")
+            # internet data per app per local day (only when PerfMon can see per-app traffic)
+            self.db.execute("CREATE TABLE IF NOT EXISTS app_net (day TEXT, name TEXT, rx REAL, tx REAL, "
+                            "PRIMARY KEY (day, name))")
             # speed tests are few and small: kept for a year, independent of history_days
             self.db.execute("CREATE TABLE IF NOT EXISTS speedtests (t INTEGER PRIMARY KEY, ping REAL, jitter REAL, "
                             "down REAL, up REAL, auto INTEGER)")
@@ -280,6 +292,38 @@ class History:
             self.db.commit()
         self.buf, self.apps, self.last_flush, self.last_apps, self.last_prune = [], {}, time.time(), time.time(), 0
         self.last_capacity = 0
+        self.net_acc, self.last_net_add, self.last_net_flush = {}, None, time.time()
+
+    def _add_app_net(self, snap, now):
+        """Per-app bytes, from the per-app rates in the sample times the time since the last one."""
+        dt = 0 if self.last_net_add is None else min(now - self.last_net_add, 10)
+        if snap.get("procs_net") is not None:
+            self.last_net_add = now
+        for p in snap.get("procs_net") or []:
+            if p.get("net_rx") or p.get("net_tx"):
+                a = self.net_acc.setdefault(p["name"], [0.0, 0.0])
+                a[0] += (p.get("net_rx") or 0) * dt
+                a[1] += (p.get("net_tx") or 0) * dt
+        if now - self.last_net_flush >= 60 and self.net_acc:
+            day = time.strftime("%Y-%m-%d", time.localtime(now))
+            with self.lock:
+                self.db.executemany("INSERT INTO app_net VALUES (?, ?, ?, ?) ON CONFLICT(day, name) DO UPDATE "
+                                    "SET rx = rx + excluded.rx, tx = tx + excluded.tx",
+                                    [(day, k, v[0], v[1]) for k, v in self.net_acc.items()])
+                self.db.commit()
+            self.net_acc, self.last_net_flush = {}, now
+
+    def data_usage(self, since, until=None):
+        """Internet bytes down/up since `since` (whole PC), and per app where known."""
+        until = time.time() if until is None else until
+        with self.lock:
+            rx, tx = self.db.execute("SELECT SUM(net_rx), SUM(net_tx) FROM samples WHERE t >= ? AND t <= ?",
+                                     (since, until)).fetchone()
+            d0 = time.strftime("%Y-%m-%d", time.localtime(since))
+            apps = self.db.execute("SELECT name, SUM(rx), SUM(tx) FROM app_net WHERE day >= ? GROUP BY name "
+                                   "ORDER BY SUM(rx) + SUM(tx) DESC LIMIT 10", (d0,)).fetchall()
+        return {"since": since, "rx": (rx or 0) * 10, "tx": (tx or 0) * 10,
+                "apps": [{"name": a[0], "rx": a[1], "tx": a[2]} for a in apps]}
 
     def add(self, snap):
         self.buf.append(flatten(snap))
@@ -289,6 +333,7 @@ class History:
             a[1] = max(a[1], p["mem"])
             a[2] += 1
         now = time.time()
+        self._add_app_net(snap, now)
         if now - self.last_flush >= 10 and self.buf:
             row = {}
             for c in COLS:
@@ -320,6 +365,8 @@ class History:
             with self.lock:
                 for tbl in ("samples", "apps", "events"):
                     self.db.execute(f"DELETE FROM {tbl} WHERE t < ?", (cut,))
+                self.db.execute("DELETE FROM app_net WHERE day < ?",
+                                (time.strftime("%Y-%m-%d", time.localtime(max(86400, now - 62 * 86400))),))
                 self.db.commit()
             self.last_prune = now
 
@@ -567,11 +614,32 @@ class Throttle:
 class Alerts:
     COOLDOWN = 15 * 60
 
+    def _once(self, key, title, text):
+        """An alert sent at most once per key (e.g. once per billing month), not every cooldown."""
+        if key not in self.last_sent:
+            self._cond(key, True, 0, title, text)
+
+    def _slow_checks(self):
+        cap = self.settings.get("data_cap")
+        if cap.get("gb"):
+            st = data_cap_status(self.history, cap)
+            period = time.strftime("%Y-%m-%d", time.localtime(cap_period_start(cap["day"])))
+            for lim in (100, 80):
+                if st["pct"] >= lim:
+                    self._once(f"cap{lim}:{period}", "Internet allowance " + ("used up" if lim == 100 else "80% used"),
+                               f"{st['used'] / 1e9:.1f} GB of {cap['gb']:g} GB used since the {cap['day']}.")
+                    break
+        for d in _DISK_CACHE["data"] or []:
+            for level, text in d["warnings"]:
+                if level == "crit":
+                    self._once(f"diskrel:{d.get('name')}:{text[:30]}", "Drive may fail", f"{d.get('name')}: {text}")
+
     def __init__(self, settings, history, notify):
         self.settings, self.history, self.notify = settings, history, notify
         self.since = {}       # condition -> first time it was true
         self.last_sent = {}
         self.recent = deque(maxlen=30)
+        self.last_slow = 0
 
     def _cond(self, key, true, hold, title, text):
         now = time.time()
@@ -615,6 +683,9 @@ class Alerts:
         if a["throttle"]:
             self._cond("throttle", th.get("active"), 30, "CPU is throttling",
                        f"Running at {th.get('pct')}% of its normal speed because of {th.get('reason')}.")
+        if time.time() - self.last_slow >= 300:   # data allowance and disk health: every 5 minutes
+            self.last_slow = time.time()
+            self._slow_checks()
         for r in self.settings.get("rules") or []:
             v = rule_value(r, snap)
             unit = RULE_METRICS[r["metric"]][1]
@@ -2194,3 +2265,169 @@ td{{padding:4px 8px 4px 0}}.score{{font-size:40px;font-weight:700;margin:0}}.sco
     path = downloads_dir() / f"PerfMon-weekly-{time.strftime('%Y%m%d', time.localtime(data['now']))}.html"
     path.write_text(doc, encoding="utf-8")
     return path
+
+
+
+# --------------------------------------------------------------------------- #
+# Internet data allowance
+# --------------------------------------------------------------------------- #
+def cap_period_start(day, now=None):
+    """Start (local midnight) of the current billing month that resets on `day`."""
+    lt = time.localtime(time.time() if now is None else now)
+    y, m = lt.tm_year, lt.tm_mon
+    if lt.tm_mday < day:
+        y, m = (y, m - 1) if m > 1 else (y - 1, 12)
+    return time.mktime((y, m, day, 0, 0, 0, 0, 0, -1))
+
+
+def data_cap_status(history, cap, now=None):
+    now = time.time() if now is None else now
+    start = cap_period_start(cap.get("day", 1), now)
+    use = history.data_usage(start, now)
+    used = use["rx"] + use["tx"]
+    gb = cap.get("gb") or 0
+    return {**use, "used": used, "cap_gb": gb, "day": cap.get("day", 1),
+            "pct": used / (gb * 1e9) * 100 if gb else None}
+
+
+# --------------------------------------------------------------------------- #
+# Disk health from Windows' own reliability counters (works for SATA and NVMe, HDD and SSD)
+# --------------------------------------------------------------------------- #
+_DISK_PS = (
+    "Get-PhysicalDisk | ForEach-Object { $r = $_ | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue; "
+    "[pscustomobject]@{name=$_.FriendlyName; media=[string]$_.MediaType; health=[string]$_.HealthStatus; "
+    "status=([string[]]$_.OperationalStatus -join ', '); size=$_.Size; wear=$r.Wear; temp=$r.Temperature; "
+    "temp_max=$r.TemperatureMax; read_err=$r.ReadErrorsUncorrected; write_err=$r.WriteErrorsUncorrected; "
+    "hours=$r.PowerOnHours; starts=$r.StartStopCycleCount} } | ConvertTo-Json -Compress")
+_DISK_CACHE = {"t": 0, "data": None}
+
+
+def disk_reliability(max_age=1800):
+    if time.time() - _DISK_CACHE["t"] < max_age and _DISK_CACHE["data"] is not None:
+        return _DISK_CACHE["data"]
+    try:
+        raw = json.loads(powershell(_DISK_PS, 40) or "[]")
+    except (ValueError, OSError):
+        raw = []
+    disks = [raw] if isinstance(raw, dict) else raw if isinstance(raw, list) else []
+    out = [{**d, "warnings": disk_warnings(d)} for d in disks if isinstance(d, dict)]
+    _DISK_CACHE.update(t=time.time(), data=out)
+    return out
+
+
+def disk_warnings(d):
+    """Early signs that a drive may fail, most serious first, as (level, text)."""
+    w = []
+    health = (d.get("health") or "").lower()
+    if health in ("unhealthy", "2"):
+        w.append(("crit", "Windows reports this drive as unhealthy. Back up your files now and plan to replace it."))
+    elif health in ("warning", "1"):
+        w.append(("warn", "Windows reports a warning for this drive. Back up important files."))
+    if "predictive failure" in (d.get("status") or "").lower():
+        w.append(("crit", "The drive predicts it will fail soon. Back up your files now."))
+    errs = (d.get("read_err") or 0) + (d.get("write_err") or 0)
+    if errs:
+        w.append(("crit" if errs >= 10 else "warn", f"{errs} read/write errors couldn't be corrected. This often comes before a failure."))
+    wear = d.get("wear")
+    if wear is not None and wear >= 90:
+        w.append(("crit", f"The SSD has used {wear}% of its rated life."))
+    elif wear is not None and wear >= 70:
+        w.append(("warn", f"The SSD has used {wear}% of its rated life. Plan a replacement in time."))
+    if d.get("temp_max") and d["temp_max"] >= 70:
+        w.append(("warn", f"The drive has reached {d['temp_max']} °C. Heat shortens a drive's life."))
+    return w
+
+
+# --------------------------------------------------------------------------- #
+# Drivers and Windows Update (read-only check; installing stays with Windows Update)
+# --------------------------------------------------------------------------- #
+_DRIVER_PS = (
+    "Get-CimInstance Win32_PnPSignedDriver | Where-Object { $_.DriverDate -and $_.DeviceName -and "
+    "$_.DeviceClass -in 'DISPLAY','NET','MEDIA','BLUETOOTH','HDC','SCSIADAPTER','SYSTEM','USB','CAMERA','IMAGE' "
+    "-and $_.DriverProviderName -ne 'Microsoft' } | ForEach-Object { [pscustomobject]@{name=$_.DeviceName; "
+    "cls=$_.DeviceClass; version=$_.DriverVersion; maker=$_.DriverProviderName; "
+    "date=$_.DriverDate.ToString('yyyy-MM-dd')} } | ConvertTo-Json -Compress")
+_WU_PS = (
+    "$o=[ordered]@{}; try { $s=(New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher(); "
+    "$r=$s.Search('IsInstalled=0 and IsHidden=0'); $o.pending=@($r.Updates | ForEach-Object { [pscustomobject]@{"
+    "title=$_.Title; severity=[string]$_.MsrcSeverity; downloaded=$_.IsDownloaded; "
+    "driver=($_.Type -eq 2)} }) } catch { $o.error=$_.Exception.Message }; "
+    "$h=Get-HotFix -ErrorAction SilentlyContinue | Where-Object InstalledOn | Sort-Object InstalledOn -Descending | "
+    "Select-Object -First 1; if ($h) { $o.last_installed=$h.InstalledOn.ToString('yyyy-MM-dd') }; "
+    "$o.reboot=Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Auto Update\\RebootRequired'; "
+    "$o | ConvertTo-Json -Compress -Depth 4")
+
+
+def summarize_updates(drivers, wu, now=None):
+    """Old drivers (3+ years) and Windows Update state, with plain-language findings."""
+    now = time.time() if now is None else now
+    old = []
+    seen = set()
+    for d in drivers or []:
+        try:
+            age = (now - time.mktime(time.strptime(d["date"], "%Y-%m-%d"))) / 86400 / 365.25
+        except (KeyError, TypeError, ValueError):
+            continue
+        key = (d.get("name"), d.get("version"))
+        if age >= 3 and key not in seen:
+            seen.add(key)
+            old.append({**d, "years": round(age, 1)})
+    old.sort(key=lambda d: -d["years"])
+    wu = wu or {}
+    pending = wu.get("pending") or []
+    if isinstance(pending, dict):
+        pending = [pending]
+    findings = []
+    important = [u for u in pending if (u.get("severity") or "").lower() in ("critical", "important")]
+    if important:
+        findings.append(("crit", f"{len(important)} important security update(s) are waiting. Install them from Windows Update."))
+    elif pending:
+        findings.append(("warn", f"{len(pending)} update(s) are waiting in Windows Update."))
+    if wu.get("reboot"):
+        findings.append(("warn", "Windows needs a restart to finish installing updates."))
+    if wu.get("last_installed"):
+        try:
+            days = (now - time.mktime(time.strptime(wu["last_installed"], "%Y-%m-%d"))) / 86400
+            if days > 60:
+                findings.append(("warn", f"The last update was installed {days:.0f} days ago."))
+        except ValueError:
+            pass
+    if old:
+        findings.append(("warn", f"{len(old)} driver(s) are 3 or more years old. Check the PC or device maker's website for newer ones."))
+    if wu.get("error"):
+        findings.append(("info", "Windows Update couldn't be checked: " + str(wu["error"])[:200]))
+    if not findings:
+        findings.append(("ok", "Windows and your drivers look up to date."))
+    return {"old_drivers": old[:30], "pending": pending[:30], "reboot": bool(wu.get("reboot")),
+            "last_installed": wu.get("last_installed"), "findings": [{"level": a, "text": b} for a, b in findings]}
+
+
+class UpdateCheck:
+    """Runs the (slow, online) Windows Update search in the background."""
+    state = {"running": False, "result": None, "done_at": None}
+    lock = threading.Lock()
+
+    @classmethod
+    def start(cls):
+        with cls.lock:
+            if cls.state["running"]:
+                return False
+            cls.state = {"running": True, "result": cls.state.get("result"), "done_at": cls.state.get("done_at")}
+        threading.Thread(target=cls._run, daemon=True).start()
+        return True
+
+    @classmethod
+    def _run(cls):
+        try:
+            try:
+                drivers = json.loads(powershell(_DRIVER_PS, 90) or "[]")
+            except ValueError:
+                drivers = []
+            try:
+                wu = json.loads(powershell(_WU_PS, 180) or "{}")
+            except ValueError:
+                wu = {"error": "no answer"}
+            cls.state["result"] = summarize_updates([drivers] if isinstance(drivers, dict) else drivers, wu)
+        finally:
+            cls.state["running"] = False
+            cls.state["done_at"] = time.time()
