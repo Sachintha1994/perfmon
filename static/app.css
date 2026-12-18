@@ -770,3 +770,10 @@ html.nomo ::view-transition-group(*), html.nomo ::view-transition-old(*), html.n
   .tw-ch { opacity: 1; } :root[data-skin="lumen"] .card.gauge-card.tilt { transform: none; }
 }
 #tsList .chip { min-width: 88px; justify-content: center; flex: none; }
+.rule-add { flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.rule-add [hidden] { display: none; }
+.list details.spike { display: block; }
+details.spike summary { display: flex; gap: 12px; align-items: center; cursor: pointer; list-style: none; }
+details.spike summary::-webkit-details-marker { display: none; }
+details.spike .spike-body { padding: 8px 0 2px 12px; }
+details.spike .spike-body .row { display: flex; gap: 10px; padding: 4px 0; font-size: 13px; }

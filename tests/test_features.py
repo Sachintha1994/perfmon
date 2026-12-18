@@ -230,3 +230,79 @@ def test_troubleshoot_healthy_and_empty():
     assert r["bad"] == r["warn"] == 0 and r["verdict"] == "Your PC looks healthy"
     r = features.troubleshoot(None)
     assert r["bad"] == 0 and all(c["status"] in ("skip", "ok") for c in r["checks"])
+
+
+def test_rules_are_validated(settings):
+    rules = [{"metric": "app_mem", "app": "chrome.exe", "value": 4, "mins": 2},
+             {"metric": "cpu", "value": 90, "mins": 0, "id": "keep-me"},
+             {"metric": "app_cpu", "app": "<script>", "value": 50},      # bad app name
+             {"metric": "cpu", "value": 500},                           # out of range
+             {"metric": "disk", "value": 5}, "junk", {"metric": "mem", "value": True}]
+    out = settings.update({"rules": rules})["rules"]
+    assert [r["metric"] for r in out] == ["app_mem", "cpu"]
+    assert out[1]["id"] == "keep-me" and out[1]["app"] == ""
+    assert features.rule_text(out[0]) == "chrome.exe memory above 4 GB for 2 min"
+    assert features.rule_text(out[1]) == "CPU load above 90%"
+    assert len(features.clean_rules([rules[1]] * 30)) == 20
+
+
+def test_rule_value_adds_up_app_processes():
+    gb = 1024 ** 3
+    s = {"cpu": 40, "mem": {"percent": 70}, "temps": {"cpu": 80},
+         "procs_cpu": [{"pid": 1, "name": "Chrome.exe", "cpu": 20, "mem": gb}],
+         "procs_mem": [{"pid": 1, "name": "Chrome.exe", "cpu": 20, "mem": gb}, {"pid": 2, "name": "chrome.exe", "cpu": 5, "mem": 2 * gb}]}
+    r = lambda m, app="": features.rule_value({"metric": m, "app": app}, s)
+    assert r("app_mem", "chrome.exe") == pytest.approx(3) and r("app_cpu", "chrome.exe") == 25
+    assert r("app_mem", "zoom.exe") == 0 and r("cpu") == 40 and r("mem") == 70 and r("cpu_temp") == 80 and r("gpu_temp") is None
+
+
+def test_custom_rule_fires_after_hold(settings, tmp_path, monkeypatch):
+    settings.update({"rules": [{"metric": "cpu", "value": 80, "mins": 1}]})
+    sent = []
+    al = features.Alerts(settings, features.History(tmp_path / "h.db", settings), lambda t, x: sent.append(t))
+    now = [1_000_000.0]
+    monkeypatch.setattr(features.time, "time", lambda: now[0])
+    al.check(snap(cpu=90))
+    assert not [t for t in sent if t.startswith("Your alert")]
+    now[0] += 61
+    al.check(snap(cpu=90))
+    assert "Your alert: CPU load above 80% for 1 min" in sent
+
+
+def _fill(h, monkeypatch, points):
+    """points: [(t, cpu, mem, app)] written straight to the history tables."""
+    with h.lock:
+        for t, c, m, app in points:
+            h.db.execute("INSERT INTO samples (t, cpu, mem) VALUES (?, ?, ?)", (t, c, m))
+            if app:
+                h.db.execute("INSERT INTO apps VALUES (?, ?, ?, ?)", (t, app, c - 5, 1024 ** 3))
+        h.db.commit()
+
+
+def test_spikes_group_runs_and_name_apps(settings, tmp_path, monkeypatch):
+    h = features.History(tmp_path / "h.db", settings)
+    base = 2_000_000
+    monkeypatch.setattr(features.time, "time", lambda: base + 3600)
+    _fill(h, monkeypatch, [(base + i * 10, 95, 50, "game.exe" if i == 3 else None) for i in range(6)]
+          + [(base + 1000, 40, 50, None), (base + 2000, 30, 95, "chrome.exe")])
+    sp = h.spikes(2)
+    assert len(sp) == 2
+    assert sp[0]["kind"] == "mem" and sp[0]["apps"][0]["name"] == "chrome.exe"
+    assert sp[1]["kind"] == "cpu" and sp[1]["secs"] == 60 and sp[1]["cpu_max"] == 95
+    assert sp[1]["apps"][0]["name"] == "game.exe"
+
+
+def test_weekly_report(settings, tmp_path, monkeypatch):
+    h = features.History(tmp_path / "h.db", settings)
+    now = 3_000_000
+    monkeypatch.setattr(features.time, "time", lambda: now)
+    monkeypatch.setattr(features, "downloads_dir", lambda: tmp_path)
+    _fill(h, monkeypatch, [(now - d * 86400 - 600, 30 + d, 60, "app.exe") for d in range(10)]
+          + [(now - 300, 92, 60, "game.exe")])
+    d = features.weekly_data(h, {"score": 90, "tips": []}, {"events": [{"t": now - 100, "kind": "bsod", "text": "Blue screen"}]}, now)
+    assert d["this"]["samples"] == 8 and d["prev"]["samples"] == 3 and len(d["crashes"]) == 1
+    assert 7 <= len(d["days"]) <= 8 and d["spikes"][0]["apps"][0]["name"] == "game.exe"
+    page = features.weekly_report_html(d, "MY-PC <b>").read_text(encoding="utf-8")
+    assert "MY-PC &lt;b&gt;" in page and "Day by day" in page and "vs last week" in page and "Blue screen" in page
+    empty = features.weekly_data(features.History(tmp_path / "e.db", settings), None, None, now)
+    assert "No history saved yet" in features.weekly_report_html(empty, "PC").read_text(encoding="utf-8")
