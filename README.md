@@ -258,6 +258,17 @@ perfmon/
 
 ## Changelog
 
+**2.0.0** — Big feature release.
+- **Find and fix slowdowns:** a troubleshooter (Tools: "Is my PC slow? Find out why") checks CPU, memory, heat, disk, startup apps, restarts and the power plan, and offers a one-click fix.
+- **History:** a "What happened?" list shows when CPU or memory ran high and which apps were busy. A weekly health report, with an optional Monday notice, opens in your browser and can be saved as PDF.
+- **Alerts:** add your own, such as "chrome.exe memory above 4 GB for 2 min". Early warnings when a drive may fail. A monthly internet allowance with alerts at 80% and 100%, and data used per app.
+- **Cleanup and startup:** one-click cleanup now includes browser caches (logins and history are kept). Startup apps show their impact on start-up (High/Medium/Low).
+- **System:** a check for waiting Windows updates and drivers 3 or more years old.
+- **Ask PerfMon:** sentences with numbers that don't match PerfMon's data are removed. Questions in Sinhala get the exact figures in Sinhala.
+- **Games and widget:** game mode shows FPS, CPU and GPU in a small overlay while a full-screen game runs. It uses PresentMon (MIT) and needs PerfMon to run as administrator for FPS. The mini widget can open with PerfMon and remembers where you put it.
+- **Other PCs:** agent mode runs a PC without a window so another PC can watch it, and finds PerfMon PCs on your network.
+- **Fixes:** a test that sometimes failed on Windows, and new automatic browser tests of every page.
+
 **1.7.0** — New **Lumen** style, now the default: frosted glass panels with a warm orange glow (dark and light). Pages slide in the direction of the tab you pick and their titles type themselves. The background glow turns green when the PC is calm and red when the CPU is very busy. New: Ctrl+K command palette, pop-up alerts in the app with an optional soft chime, Zen mode (only the big numbers), a time-travel slider on the CPU chart for the last 24 hours, achievements and a short startup intro. Settings → Effects has Glass (Auto/Full/Lite; Auto picks Lite on slow graphics), an Animations switch and matching your Windows accent colour. Your saved style is kept.
 
 **1.6.1** — Ask PerfMon is faster and more accurate, also on laptops without a graphics card: PerfMon now picks the data that fits the question (for example yesterday's history) and the AI only explains it, in one step, so answers come sooner and Stop works right away. Questions in Sinhala or Singlish are understood and answered in Sinhala. Answers show PerfMon's exact figures in a separate box from the AI's summary. The default model is now qwen3:1.7b (about 1.4 GB); a model you picked yourself is kept. The model picker is a drop-down in the app's own style.
