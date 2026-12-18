@@ -1166,11 +1166,14 @@ async function loadStartup(force) {
     <span class="grow">${esc(e.text)}</span><span class="t">${when(e.t)}</span></div>`).join("") || `<div class="empty">No crashes. 👍</div>`;
   $("crashRows").innerHTML = ev.app_crashes.slice(0, 12).map(a => `<tr><td>${esc(cleanName(a.name))}</td><td class="muted">${a.kind === "hang" ? "Froze" : "Crashed"}</td>
     <td class="n">${a.count}</td><td class="n muted">${ago(a.last)}</td></tr>`).join("") || `<tr><td colspan="4" class="empty">None</td></tr>`;
-  $("suMeta").textContent = `${su.filter(x => x.enabled).length} of ${su.length} turned on`;
+  const high = su.filter(x => x.enabled && x.impact === "High").length;
+  $("suMeta").textContent = `${su.filter(x => x.enabled).length} of ${su.length} turned on` + (high ? ` · ${high} with high impact` : "");
+  const IMP = { High: "--crit", Medium: "--warn", Low: "--good", "Not measured": "--ink-3" };
   $("suRows").innerHTML = su.map(x => `<tr><td><div class="pname">${avatar(x.name, x.icon)}<span class="ellip" title="${esc(x.command)}">${esc(x.name)}</span></div></td>
+    <td>${x.enabled || x.impact !== "Not measured" ? `<span class="chip" style="--c:var(${IMP[x.impact]})">${x.impact}</span>` : `<span class="muted">–</span>`}</td>
     <td class="muted" style="white-space:nowrap">${x.all_users ? "All users" : "You"}</td><td class="n muted">${x.running ? (x.mem ? fmtBytes(x.mem) : "Yes") : "–"}</td>
     <td class="n"><label class="switch act"><input type="checkbox" ${x.enabled ? "checked" : ""} data-id="${esc(x.id)}"><i></i></label></td></tr>`).join("")
-    || `<tr><td colspan="4" class="empty">No startup apps</td></tr>`;
+    || `<tr><td colspan="5" class="empty">No startup apps</td></tr>`;
   document.querySelectorAll("#suRows input").forEach(inp => inp.onchange = async () => {
     const r = await post("/api/startup", { id: inp.dataset.id, enabled: inp.checked });
     $("suMsg").textContent = r.ok ? `Saved. ${inp.checked ? "It will start" : "It won't start"} next time you sign in.` : r.message;
@@ -1190,17 +1193,24 @@ async function loadCleanup() {
   $("clList").innerHTML = st.items.map(x => `<label class="li" style="cursor:pointer"><input type="checkbox" value="${x.key}" ${x.size && (first ? x.key !== "recycle" : prev.has(x.key)) ? "checked" : ""} ${x.size ? "" : "disabled"}>
     <span class="grow">${esc(x.label)}<span class="t" style="display:block">${x.files.toLocaleString()} file${x.files === 1 ? "" : "s"}${x.path ? " · " + esc(x.path) : ""}</span></span><b>${fmtBytes(x.size)}</b></label>`).join("");
   $("clRun").disabled = st.running || !total; $("clScan").disabled = st.running;
+  clSafe = st.items.filter(x => x.size && x.key !== "recycle");
+  const safe = clSafe.reduce((a, x) => a + x.size, 0);
+  $("clOne").disabled = st.running || !safe; $("clOne").textContent = safe ? `One-click clean (${fmtBytes(safe)})` : "One-click clean";
   if (st.running) setTimeout(loadCleanup, 1500);
 }
-$("clScan").onclick = async () => { await post("/api/cleanup", { scan: true }); loadCleanup(); };
-$("clRun").onclick = async () => {
-  const keys = [...document.querySelectorAll("#clList input:checked")].map(i => i.value);
-  if (!keys.length || !confirm("Delete the selected files? This can't be undone" + (keys.includes("recycle") ? " (the Recycle Bin will be emptied)." : "."))) return;
-  $("clRun").disabled = true; $("clMsg").textContent = "Cleaning…";
+let clSafe = [];
+async function runClean(keys, ask) {
+  if (!keys.length || !confirm(ask)) return;
+  $("clRun").disabled = $("clOne").disabled = true; $("clMsg").textContent = "Cleaning…";
   const r = await post("/api/cleanup", { keys });
   $("clMsg").textContent = `Freed ${fmtBytes(r.freed)}.` + (r.skipped ? ` ${r.skipped} files were in use and skipped.` : "");
   setTimeout(loadCleanup, 800);
-};
+}
+$("clOne").onclick = () => runClean(clSafe.map(x => x.key), "Delete these files?\n\n" +
+  clSafe.map(x => `• ${x.label}: ${fmtBytes(x.size)}`).join("\n") + "\n\nThe Recycle Bin isn't touched. Close your browser first to clear more of its cache.");
+$("clScan").onclick = async () => { await post("/api/cleanup", { scan: true }); loadCleanup(); };
+$("clRun").onclick = () => { const keys = [...document.querySelectorAll("#clList input:checked")].map(i => i.value);
+  runClean(keys, "Delete the selected files? This can't be undone" + (keys.includes("recycle") ? " (the Recycle Bin will be emptied)." : ".")); };
 async function loadPlans() {
   const plans = await getJ("/api/power-plans");
   $("ppList").innerHTML = plans.map(p => `<label class="li" style="cursor:pointer"><input type="radio" name="pp" value="${p.guid}" ${p.active ? "checked" : ""}>
@@ -1478,17 +1488,17 @@ async function askSend(q) {
   ASK.msgs.push({ role: "user", content: q });
   askBubble("user", `<p>${esc(q)}</p>`);
   const out = askBubble("bot", "");
-  let facts = [];
+  let facts = [], factsSi = false, removed = 0;
   // the key numbers PerfMon worked out itself, shown above the model's answer
   const steps = [], stepsHtml = () => steps.map(s => `<div class="ask-step">✓ ${esc(s)}</div>`).join("") +
-    (facts.length ? `<div class="ask-facts-h">From PerfMon's data (exact)</div><ul class="ask-facts">${facts.map(f => `<li>${esc(f)}</li>`).join("")}</ul>` : "");
+    (facts.length ? `<div class="ask-facts-h">${factsSi ? "PerfMon දත්ත (නිවැරදි අංක)" : "From PerfMon's data (exact)"}</div><ul class="ask-facts">${facts.map(f => `<li>${esc(f)}</li>`).join("")}</ul>` : "");
   let text = "", final = null;
   ASK.busy = true; ASK.abort = new AbortController();
   $("askSend").hidden = true; $("askStop").hidden = false;
   // an elapsed-time counter: on a PC without a graphics card an answer can take a few minutes
   const t0 = Date.now(), clock = () => { const s = Math.floor((Date.now() - t0) / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
   const slowNote = () => Date.now() - t0 > 45000 ? `<div class="ask-slow">Still working. Without a graphics card the AI runs on the processor, so an answer can take a few minutes. A smaller model (top right) is faster.</div>` : "";
-  const paint = live => { out.innerHTML = stepsHtml() + (text ? (facts.length ? `<div class="ask-facts-h">AI summary (can be wrong)</div>` : "") + askMd(text) : "") +
+  const paint = live => { out.innerHTML = stepsHtml() + (text ? (facts.length ? `<div class="ask-facts-h">AI summary (can be wrong)</div>` : "") + askMd(text) + (removed ? `<p class="muted ask-removed">PerfMon removed ${removed} sentence${removed === 1 ? "" : "s"} with numbers that didn't match its data.</p>` : "") : "") +
     (live ? `<div class="ask-steps-live"><span class="ask-dots"><i></i><i></i><i></i></span><span>${esc(live)}</span><span class="ask-time">${clock()}</span></div>${slowNote()}` : "");
     $("askLog").scrollTop = $("askLog").scrollHeight; };
   paint("Thinking…");
@@ -1497,10 +1507,10 @@ async function askSend(q) {
   try {
     await askStream("/api/ask", { messages: ASK.msgs }, ev => {
       if (ev.type === "tool") { text = ""; steps.push(TOOL_LABEL[ev.name] || ev.name); paint("Thinking…"); }
-      else if (ev.type === "facts") { facts = ev.items; paint("Thinking…"); }
+      else if (ev.type === "facts") { facts = ev.items; factsSi = !!ev.sinhala; paint("Thinking…"); }
       else if (ev.type === "token") { text += ev.text; paint("Writing…"); }
       else if (ev.type === "reset") { text = ""; paint("Thinking…"); }
-      else if (ev.type === "done") { final = ev.text || text; text = final; paint(); }
+      else if (ev.type === "done") { removed = ev.removed || 0; final = ev.text || text; text = final; paint(); }
       else if (ev.type === "error") { out.classList.add("err"); out.innerHTML = stepsHtml() + `<p>${esc(ev.message)}</p>`; askStatus(); }
     }, ASK.abort.signal);
   } catch (e) {

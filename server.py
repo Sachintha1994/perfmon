@@ -987,6 +987,14 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             done.set()
 
+    def _drain(self):
+        """Read (and drop) a refused request's body before answering. Replying while the client
+        is still sending makes Windows reset the connection (WinError 10053) instead of
+        delivering the 403."""
+        n = int(self.headers.get("Content-Length") or 0)
+        if 0 < n <= 65536:
+            self.rfile.read(n)
+
     def _body(self):
         n = int(self.headers.get("Content-Length") or 0)
         if not n or n > 65536:
@@ -1186,6 +1194,7 @@ class Handler(BaseHTTPRequestHandler):
         # without a CORS preflight, which this server never approves.
         if (self.remote or not self._local_ok() or not self._session_ok()
                 or self.headers.get("X-PerfMon") != "1"):
+            self._drain()
             return self.send_error(403)
         body = self._body()
         route = self._route()
@@ -1334,6 +1343,14 @@ remote_server = None
 def weekly_report():
     return features.weekly_report_html(features.weekly_data(store, current_health(), features._EV_CACHE["data"]),
                                        platform.node())
+
+
+def boot_impact_watch():
+    """Measures startup apps during the first 15 minutes after boot (PerfMon itself starts at
+    sign-in), so Startup apps can show their impact later."""
+    while time.time() - psutil.boot_time() < 16 * 60:
+        _safe(features._boot_usage)
+        time.sleep(60)
 
 
 WEEKLY_MARK = DATA_DIR / "weekly-report.txt"
@@ -1543,6 +1560,7 @@ def main():
         store.add_speedtest(features.SpeedTest.state["result"])
     threading.Thread(target=speedtest_scheduler, daemon=True, name="speedtest-auto").start()
     threading.Thread(target=weekly_scheduler, daemon=True, name="weekly-report").start()
+    threading.Thread(target=boot_impact_watch, daemon=True, name="boot-impact").start()
     alerts = features.Alerts(settings, store, notify)
     netq = features.NetQuality(settings)
     netq.start()
