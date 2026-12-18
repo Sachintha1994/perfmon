@@ -435,6 +435,10 @@
   <section class="page" id="p-tools">
     <div class="page-head"><div><h1>Tools</h1><p>Free up space, tune power, test cooling and export reports</p></div></div>
     <div class="grid">
+      <div class="card c12" id="tsCard"><div class="card-h"><h3>Is my PC slow? Find out why</h3><span class="muted" id="tsMeta">Checks CPU, memory, heat, disk, startup apps and more</span></div>
+        <div class="toolbar"><button class="cta" id="tsRun">Run troubleshooter</button><strong id="tsVerdict" aria-live="polite"></strong></div>
+        <div class="list" id="tsList"></div>
+        <p class="note">PerfMon only suggests fixes. Nothing is closed or changed until you press a button.</p></div>
       <div class="card c6"><div class="card-h"><h3>Cleanup</h3><span class="muted" id="clMeta">–</span></div>
         <div class="list" id="clList"></div>
         <div class="toolbar" style="margin:12px 0 0"><button id="clScan">Scan again</button><button class="cta" id="clRun" disabled>Clean selected</button></div>

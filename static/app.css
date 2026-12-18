@@ -769,3 +769,4 @@ html.nomo ::view-transition-group(*), html.nomo ::view-transition-old(*), html.n
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
   .tw-ch { opacity: 1; } :root[data-skin="lumen"] .card.gauge-card.tilt { transform: none; }
 }
+#tsList .chip { min-width: 88px; justify-content: center; flex: none; }
