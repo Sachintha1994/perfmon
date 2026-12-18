@@ -1790,3 +1790,136 @@ class SpeedTest:
                     pass
         except Exception as e:  # network down, DNS, TLS, timeouts…
             st.update(phase="error", live=0.0, error=f"Speed test failed: {e}")
+
+
+# --------------------------------------------------------------------------- #
+# Auto troubleshooter ("My PC is slow")
+# --------------------------------------------------------------------------- #
+def _gb(n):
+    return f"{n / 1024 ** 3:.1f} GB"
+
+
+def troubleshoot(snap, startup=None, plans=None, summary=None):
+    """Runs every "why is my PC slow?" check against the live sample and returns one result
+    per check, worst first. Each result: id, title, status (bad/warn/ok/skip), detail and an
+    optional fix the page can offer: {"kind": "kill", "pid", "name"} or {"kind": "page", "page"}."""
+    snap = snap or {}
+    out = []
+
+    def add(cid, title, status, detail, fix=None):
+        out.append({"id": cid, "title": title, "status": status, "detail": detail, "fix": fix})
+
+    def kill(p):
+        return {"kind": "kill", "pid": p["pid"], "name": p["name"], "label": f"End {p['name']}"} if p.get("pid") else None
+
+    procs = [p for p in snap.get("procs_cpu") or [] if "idle" not in (p.get("name") or "").lower()]
+    cpu = snap.get("cpu")
+    if cpu is None:
+        add("cpu", "Processor load", "skip", "No live reading yet.")
+    else:
+        top = procs[0] if procs else None
+        if cpu >= 85 and top and top.get("cpu", 0) >= 25:
+            add("cpu", "Processor load", "bad", f"CPU is at {cpu:.0f}%. {top['name']} alone uses {top['cpu']:.0f}%.", kill(top))
+        elif cpu >= 85:
+            add("cpu", "Processor load", "bad", f"CPU is at {cpu:.0f}% with many apps sharing it. Close apps you aren't using.")
+        elif cpu >= 60:
+            add("cpu", "Processor load", "warn", f"CPU is fairly busy at {cpu:.0f}%." +
+                (f" The busiest app is {top['name']} ({top['cpu']:.0f}%)." if top else ""), kill(top) if top and top.get("cpu", 0) >= 25 else None)
+        else:
+            add("cpu", "Processor load", "ok", f"CPU is at {cpu:.0f}%, which is fine.")
+
+    mem = (snap.get("mem") or {}).get("percent")
+    topm = (snap.get("procs_mem") or [None])[0]
+    if mem is None:
+        add("mem", "Memory (RAM)", "skip", "No live reading yet.")
+    elif mem >= 90:
+        add("mem", "Memory (RAM)", "bad", f"Memory is {mem:.0f}% full, so Windows has to use the much slower disk." +
+            (f" {topm['name']} uses the most ({_gb(topm['mem'])})." if topm else ""), kill(topm) if topm else None)
+    elif mem >= 80:
+        add("mem", "Memory (RAM)", "warn", f"Memory is {mem:.0f}% full." +
+            (f" {topm['name']} uses the most ({_gb(topm['mem'])})." if topm else ""), kill(topm) if topm else None)
+    else:
+        add("mem", "Memory (RAM)", "ok", f"Memory is {mem:.0f}% full, which leaves enough room.")
+
+    t = snap.get("temps") or {}
+    thr = (snap.get("throttle") or {}).get("active")
+    ct = t.get("cpu")
+    if thr:
+        add("heat", "Heat and throttling", "bad", "The CPU is slowing itself down (throttling), usually because of heat or a "
+            "power limit. Plug in the charger and make sure the vents aren't blocked.", {"kind": "page", "page": "thermals", "label": "Open Thermals"})
+    elif ct is not None and ct >= 90:
+        add("heat", "Heat and throttling", "bad", f"The CPU is at {ct:.0f} °C. Clean the vents and use the laptop on a hard surface.",
+            {"kind": "page", "page": "thermals", "label": "Open Thermals"})
+    elif ct is not None and ct >= 80:
+        add("heat", "Heat and throttling", "warn", f"The CPU is warm at {ct:.0f} °C.", {"kind": "page", "page": "thermals", "label": "Open Thermals"})
+    elif ct is None:
+        add("heat", "Heat and throttling", "skip", "Temperatures aren't available. No throttling seen.")
+    else:
+        add("heat", "Heat and throttling", "ok", f"The CPU is at {ct:.0f} °C and isn't throttling.")
+
+    sysd = next(iter(snap.get("partitions") or []), None)
+    if not sysd:
+        add("disk", "Free disk space", "skip", "No drive information yet.")
+    else:
+        free = sysd["total"] - sysd["used"]
+        name = sysd["mount"].rstrip("\\")
+        fix = {"kind": "page", "page": "tools", "label": "Open Cleanup"}
+        if sysd["percent"] >= 95 or free < 5 * 1024 ** 3:
+            add("disk", "Free disk space", "bad", f"Drive {name} has only {_gb(free)} free. Windows slows down when the system drive is full.", fix)
+        elif sysd["percent"] >= 85 or free < 15 * 1024 ** 3:
+            add("disk", "Free disk space", "warn", f"Drive {name} has {_gb(free)} free. Cleaning up soon will help.", fix)
+        else:
+            add("disk", "Free disk space", "ok", f"Drive {name} has {_gb(free)} free.")
+
+    io = next(iter(snap.get("procs_io") or []), None)
+    rate = (io.get("io_r", 0) + io.get("io_w", 0)) if io else 0
+    if rate >= 50e6:
+        add("io", "Disk activity", "warn", f"{io['name']} is reading and writing {rate / 1e6:.0f} MB/s, which can make other apps slow to open.", kill(io))
+    else:
+        add("io", "Disk activity", "ok", "No app is keeping the disk busy.")
+
+    if startup is None:
+        add("startup", "Startup apps", "skip", "Startup apps can't be read here.")
+    else:
+        on = [s for s in startup if s.get("enabled")]
+        heavy = sorted((s for s in on if (s.get("mem") or 0) >= 200 * 1024 ** 2), key=lambda s: -s["mem"])
+        fix = {"kind": "page", "page": "startup", "label": "Open Startup apps"}
+        if len(on) >= 15 or len(heavy) >= 3:
+            add("startup", "Startup apps", "warn", f"{len(on)} apps start with Windows" +
+                (f"; the heaviest are {', '.join(s['name'] for s in heavy[:3])}." if heavy else ".") +
+                " Turning off the ones you don't need makes start-up and the whole PC faster.", fix)
+        else:
+            add("startup", "Startup apps", "ok", f"{len(on)} apps start with Windows, which is reasonable.", fix if on else None)
+
+    up = snap.get("uptime")
+    if up is None:
+        add("uptime", "Time since restart", "skip", "Unknown.")
+    elif up >= 7 * 86400:
+        add("uptime", "Time since restart", "warn", f"The PC hasn't restarted for {up / 86400:.0f} days. A restart clears "
+            "leftover memory use and finishes Windows updates.")
+    else:
+        add("uptime", "Time since restart", "ok", f"Restarted {up / 86400:.1f} days ago." if up >= 86400 else
+            f"Restarted {up / 3600:.0f} hours ago.")
+
+    if plans:
+        act = next((p for p in plans if p.get("active")), None)
+        if act and re.search(r"saver|saving", act["name"], re.I):
+            add("power", "Power plan", "warn", f"The power plan is \"{act['name']}\", which keeps the CPU slow on purpose.",
+                {"kind": "page", "page": "tools", "label": "Change power plan"})
+        elif act:
+            add("power", "Power plan", "ok", f"The power plan is \"{act['name']}\".")
+
+    if summary and summary.get("samples"):
+        if (summary.get("mem_full_mins") or 0) >= 60:
+            add("trend", "Last 24 hours", "warn", f"Memory was over 90% for {summary['mem_full_mins']} minutes today. "
+                "More RAM or fewer open apps would help.", {"kind": "page", "page": "history", "label": "Open History"})
+        else:
+            add("trend", "Last 24 hours", "ok", "No long stretches of full memory in the last 24 hours.")
+
+    rank = {"bad": 0, "warn": 1, "ok": 2, "skip": 3}
+    out.sort(key=lambda r: rank[r["status"]])
+    bad = sum(r["status"] == "bad" for r in out)
+    warn = sum(r["status"] == "warn" for r in out)
+    verdict = (f"Found {bad} problem{'s' * (bad != 1)} slowing your PC" if bad else
+               f"Nothing serious, {warn} thing{'s' * (warn != 1)} worth a look" if warn else "Your PC looks healthy")
+    return {"verdict": verdict, "bad": bad, "warn": warn, "checks": out, "time": time.time()}
