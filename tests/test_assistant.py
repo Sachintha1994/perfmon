@@ -101,7 +101,7 @@ def test_answer_uses_live_data_in_one_model_call():
     del evs[1]
     assert evs == [{"type": "tool", "name": "get_live_status"},
                    {"type": "token", "text": "Ollama is the AI itself; CPU is 87%."},
-                   {"type": "done", "text": "Ollama is the AI itself; CPU is 87%."}]
+                   {"type": "done", "text": "Ollama is the AI itself; CPU is 87%.", "removed": 0}]
     assert len(seen) == 1 and seen[0][1] == []  # one call, no tool schemas to read
     prompt = seen[0][0][-1]["content"]
     assert '"cpu_pct":87.0' in prompt and "i5" in prompt and prompt.endswith("Question: why slow?\nAnswer in the same language as the question.")
@@ -285,3 +285,23 @@ def test_sinhala_questions_get_an_english_gloss():
     evs = list(assistant.ask("m", [{"role": "user", "content": "PC එක හෙමින්ද?"}], tools(), {}, chat=chat))
     assert "(In English: Why is the PC slow?)" in seen[0][0][-1]["content"]
     assert any(e["type"] == "facts" for e in evs)
+
+
+def test_fact_check_drops_sentences_with_made_up_numbers():
+    data = [("get_live_status", {}, {"cpu_pct": 87.4, "memory_pct": 62, "memory_used_gb": 9.8,
+                                      "top_memory": [{"name": "chrome.exe", "memory_mb": 2048}]})]
+    text = ("Your CPU is at 87% right now. Memory is 95% full.\n"
+            "- Chrome uses 2 GB, which is a lot.\n- Close it to free 14 GB.\n"
+            "Memory up to 80% is normal.")
+    out, removed = assistant.fact_check(text, data)
+    assert removed == 2
+    assert "87%" in out and "2 GB" in out and "80%" in out
+    assert "95%" not in out and "14 GB" not in out
+    assert assistant.fact_check("No numbers here.", data) == ("No numbers here.", 0)
+
+
+def test_sinhala_question_gets_sinhala_facts():
+    facts = ["Most CPU now: chrome.exe 40%", "Health score 90/100", "No crashes in the last 30 days"]
+    si = [assistant.to_sinhala(f) for f in facts]
+    assert si[0] == "දැන් වැඩිපුරම CPU පාවිච්චි කරන්නේ: chrome.exe 40%"
+    assert si[1].startswith("සෞඛ්‍ය ලකුණු 90") and "crashes නෑ" in si[2]

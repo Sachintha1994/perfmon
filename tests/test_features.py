@@ -306,3 +306,44 @@ def test_weekly_report(settings, tmp_path, monkeypatch):
     assert "MY-PC &lt;b&gt;" in page and "Day by day" in page and "vs last week" in page and "Blue screen" in page
     empty = features.weekly_data(features.History(tmp_path / "e.db", settings), None, None, now)
     assert "No history saved yet" in features.weekly_report_html(empty, "PC").read_text(encoding="utf-8")
+
+
+def test_startup_impact_levels():
+    assert features.startup_impact(None, None) == "Not measured"
+    assert features.startup_impact(2.0, 0) == "High" and features.startup_impact(0, 5e6) == "High"
+    assert features.startup_impact(0.5, 0) == "Medium" and features.startup_impact(0.1, 1e6) == "Medium"
+    assert features.startup_impact(0.1, 1e4) == "Low"
+
+
+def test_browser_caches_cover_every_profile(tmp_path):
+    la, ra = tmp_path / "local", tmp_path / "roaming"
+    for prof in ("Default", "Profile 2", "System Profile"):
+        (la / "Google" / "Chrome" / "User Data" / prof).mkdir(parents=True)
+    (la / "Microsoft" / "Edge" / "User Data" / "Default").mkdir(parents=True)
+    (ra / "Mozilla" / "Firefox" / "Profiles" / "abc.default").mkdir(parents=True)
+    roots = {str(p.relative_to(tmp_path)).replace("\\", "/") for p in features._browser_caches(la, ra)}
+    assert "local/Google/Chrome/User Data/Profile 2/Cache" in roots
+    assert "local/Microsoft/Edge/User Data/Default/GPUCache" in roots
+    assert "roaming/Mozilla/Firefox/Profiles/abc.default/cache2" in roots
+    assert not any("System Profile" in r for r in roots)
+
+
+def test_cleanup_scans_and_removes_old_browser_cache(tmp_path, monkeypatch):
+    import os
+    import time as _t
+    cache = tmp_path / "Google" / "Chrome" / "User Data" / "Default" / "Cache"
+    cache.mkdir(parents=True)
+    old, new = cache / "f_old", cache / "f_new"
+    old.write_bytes(b"x" * 1000)
+    new.write_bytes(b"y" * 10)
+    os.utime(old, (_t.time() - 3 * 86400,) * 2)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "ra"))
+    monkeypatch.setenv("TEMP", str(tmp_path / "none"))
+    monkeypatch.setattr(features, "recycle_bin_size", lambda: (0, 0))
+    features.Cleanup.state = {"running": True, "items": [], "done_at": None}
+    features.Cleanup._scan()
+    item = next(i for i in features.Cleanup.state["items"] if i["key"] == "browser")
+    assert item["files"] == 1 and item["size"] == 1000
+    assert features.cleanup_run(["browser"])["freed"] == 1000
+    assert not old.exists() and new.exists()
