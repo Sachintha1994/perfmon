@@ -1196,6 +1196,27 @@ $("expReport").onclick = async () => { $("expMsg").textContent = "Building the r
   $("expMsg").textContent = r.ok ? `Saved ${r.path} and opened it in your browser.` : (r.message || "Export failed."); };
 $("miniBtn").onclick = () => post("/api/overlay");
 
+// ---- auto troubleshooter ----
+const TS_C = { bad: "--crit", warn: "--warn", ok: "--good", skip: "--ink-3" };
+const TS_L = { bad: "Problem", warn: "Check", ok: "OK", skip: "Skipped" };
+async function runTroubleshooter() {
+  $("tsRun").disabled = true; $("tsVerdict").textContent = "Checking…";
+  try {
+    const r = await getJ("/api/troubleshoot");
+    $("tsVerdict").textContent = r.verdict;
+    $("tsList").innerHTML = r.checks.map((c, i) => `<div class="li ts-${c.status}"><span class="chip" style="--c:var(${TS_C[c.status]})">${TS_L[c.status]}</span>
+      <span class="grow"><b>${esc(c.title)}</b><br><span class="muted">${esc(c.detail)}</span></span>
+      ${c.fix ? `<button data-i="${i}">${esc(c.fix.label)}</button>` : ""}</div>`).join("");
+    $("tsList").querySelectorAll("button").forEach(b => b.onclick = async () => {
+      const f = r.checks[+b.dataset.i].fix;
+      if (f.kind === "page") return go(f.page);
+      if (await endTask(f.pid, f.name)) runTroubleshooter();
+    });
+  } catch { $("tsVerdict").textContent = "The troubleshooter couldn't run. Try again."; }
+  $("tsRun").disabled = false;
+}
+$("tsRun").onclick = runTroubleshooter;
+
 const stressChart = new LineChart($("cStress"), { series: [{ name: "CPU temp", color: "--s2" }, { name: "CPU load", color: "--s1" }], max: 100,
   fmt: v => v.toFixed(0), xfmt: t => `${Math.round(t)} s` });
 charts.stress = stressChart;

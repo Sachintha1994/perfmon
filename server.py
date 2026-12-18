@@ -896,6 +896,18 @@ def latest_snap():
     return sampler.latest if sampler else None
 
 
+def _safe(fn, *a):
+    try:
+        return fn(*a)
+    except Exception:
+        return None
+
+
+def run_troubleshooter():
+    return features.troubleshoot(latest_snap(), _safe(features.startup_apps), _safe(features.power_plans),
+                                 _safe(store.summary, 24))
+
+
 def current_health():
     return features.health_score(store.summary(24), latest_snap(), features._EV_CACHE["data"])
 
@@ -1096,6 +1108,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(features.windows_events(force="force" in q))
         elif path == "/api/startup":
             self._json(features.startup_apps())
+        elif path == "/api/troubleshoot":
+            self._json(run_troubleshooter())
         elif path == "/api/cleanup":
             self._json(features.Cleanup.state)
         elif path == "/api/largefiles":

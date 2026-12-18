@@ -202,3 +202,31 @@ def test_app_net_off_without_admin():
     n = features.AppNet()
     n.ok = False
     assert n.read() == {}
+
+
+def test_troubleshoot_finds_problems_and_fixes():
+    gb = 1024 ** 3
+    snap = {"cpu": 95, "mem": {"percent": 93}, "uptime": 10 * 86400, "throttle": {"active": True},
+            "procs_cpu": [{"pid": 7, "name": "game.exe", "cpu": 60, "mem": gb}],
+            "procs_mem": [{"pid": 8, "name": "chrome.exe", "cpu": 5, "mem": 3 * gb}],
+            "procs_io": [{"pid": 9, "name": "backup.exe", "io_r": 40e6, "io_w": 20e6}],
+            "partitions": [{"mount": "C:\\", "total": 100 * gb, "used": 97 * gb, "percent": 97}]}
+    startup = [{"name": f"a{i}", "enabled": True, "mem": 300 * 1024 ** 2} for i in range(4)]
+    plans = [{"name": "Power saver", "active": True}]
+    r = features.troubleshoot(snap, startup, plans)
+    by = {c["id"]: c for c in r["checks"]}
+    assert by["cpu"]["status"] == "bad" and by["cpu"]["fix"]["pid"] == 7
+    assert by["mem"]["fix"]["name"] == "chrome.exe"
+    assert by["heat"]["status"] == "bad" and by["disk"]["status"] == "bad"
+    assert {by[k]["status"] for k in ("io", "startup", "uptime", "power")} == {"warn"}
+    assert r["bad"] == 4 and r["checks"][0]["status"] == "bad"
+
+
+def test_troubleshoot_healthy_and_empty():
+    gb = 1024 ** 3
+    snap = {"cpu": 10, "mem": {"percent": 40}, "uptime": 3600, "temps": {"cpu": 50},
+            "partitions": [{"mount": "C:\\", "total": 500 * gb, "used": 100 * gb, "percent": 20}]}
+    r = features.troubleshoot(snap, [], [{"name": "Balanced", "active": True}], {"samples": 5, "mem_full_mins": 0})
+    assert r["bad"] == r["warn"] == 0 and r["verdict"] == "Your PC looks healthy"
+    r = features.troubleshoot(None)
+    assert r["bad"] == 0 and all(c["status"] in ("skip", "ok") for c in r["checks"])
