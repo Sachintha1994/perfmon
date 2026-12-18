@@ -347,3 +347,52 @@ def test_cleanup_scans_and_removes_old_browser_cache(tmp_path, monkeypatch):
     assert item["files"] == 1 and item["size"] == 1000
     assert features.cleanup_run(["browser"])["freed"] == 1000
     assert not old.exists() and new.exists()
+
+
+def test_disk_warnings():
+    assert features.disk_warnings({"health": "Healthy", "wear": 10, "read_err": 0, "temp_max": 45}) == []
+    w = features.disk_warnings({"health": "Unhealthy", "status": "Predictive Failure", "wear": 92,
+                                "read_err": 12, "write_err": 0, "temp_max": 75})
+    assert [x[0] for x in w] == ["crit", "crit", "crit", "crit", "warn"]
+    assert features.disk_warnings({"health": "Healthy", "wear": 75})[0][0] == "warn"
+
+
+def test_summarize_updates():
+    now = features.time.mktime((2026, 12, 18, 12, 0, 0, 0, 0, -1))
+    drivers = [{"name": "Wi-Fi", "version": "1", "date": "2020-01-01"}, {"name": "Wi-Fi", "version": "1", "date": "2020-01-01"},
+               {"name": "GPU", "version": "2", "date": "2026-06-01"}, {"name": "bad", "date": "x"}]
+    wu = {"pending": [{"title": "Security update", "severity": "Critical"}, {"title": "Defender", "severity": ""}],
+          "reboot": True, "last_installed": "2026-08-01"}
+    r = features.summarize_updates(drivers, wu, now)
+    assert [d["name"] for d in r["old_drivers"]] == ["Wi-Fi"] and r["old_drivers"][0]["years"] > 6
+    assert [f["level"] for f in r["findings"]] == ["crit", "warn", "warn", "warn"]
+    ok = features.summarize_updates([], {"pending": [], "last_installed": "2026-12-10"}, now)
+    assert ok["findings"] == [{"level": "ok", "text": "Windows and your drivers look up to date."}]
+
+
+def test_data_usage_and_cap(settings, tmp_path, monkeypatch):
+    h = features.History(tmp_path / "h.db", settings)
+    now = features.time.mktime((2026, 12, 18, 12, 0, 0, 0, 0, -1))
+    clock = [now]
+    monkeypatch.setattr(features.time, "time", lambda: clock[0])
+    with h.lock:
+        h.db.execute("INSERT INTO samples (t, net_rx, net_tx) VALUES (?, ?, ?)", (now - 3600, 60e6, 40e6))
+        h.db.execute("INSERT INTO samples (t, net_rx, net_tx) VALUES (?, ?, ?)", (now - 30 * 86400, 1e9, 1e9))
+        h.db.commit()
+    h.last_net_flush = now
+    for _ in range(3):
+        h.add(snap(procs_net=[{"name": "steam.exe", "net_rx": 1e6, "net_tx": 0}]))
+        clock[0] += 5
+    clock[0] += 60
+    h.add(snap(procs_net=[]))
+    st = features.data_cap_status(h, {"gb": 1, "day": 10})
+    assert st["used"] == 1e9 and st["pct"] == 100
+    assert st["apps"][0]["name"] == "steam.exe" and st["apps"][0]["rx"] == 10e6
+    assert features.cap_period_start(20, now) == features.time.mktime((2026, 11, 20, 0, 0, 0, 0, 0, -1))
+    assert settings.update({"data_cap": {"gb": -1, "day": 40}})["data_cap"] == {"gb": 0, "day": 1}
+    settings.update({"data_cap": {"gb": 1, "day": 10}})
+    sent = []
+    al = features.Alerts(settings, h, lambda t, x: sent.append(t))
+    al._slow_checks()
+    al._slow_checks()
+    assert sent == ["Internet allowance used up"]
