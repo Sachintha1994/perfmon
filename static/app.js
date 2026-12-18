@@ -1389,7 +1389,56 @@ $("remEnabled").onchange = e => saveCfg({ remote: { enabled: e.target.checked } 
 $("remNew").onclick = () => { if (confirm("Make a new link? Phones and PCs using the old link will lose access.")) saveCfg({ remote: { new_token: true } }); };
 
 // page loaders + light polling for the page on screen
-const PAGE_LOAD = { network: () => { loadSpeedHistory().catch(() => {}); return loadNetwork(); }, history: loadHistory, startup: () => loadStartup(false),
+// ---- data allowance ----
+async function loadDataCap() {
+  if (document.body.classList.contains("remote")) return;
+  const d = await getJ("/api/data-usage");
+  $("capMeta").textContent = `since ${new Date(d.since * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" })}`;
+  $("capStats").innerHTML = [["Downloaded", fmtBytes(d.rx)], ["Uploaded", fmtBytes(d.tx)], ["Total", fmtBytes(d.used)],
+    ["Allowance", d.cap_gb ? `${Math.round(d.pct)}% of ${d.cap_gb} GB` : "Off"]]
+    .map(([k, v]) => `<div class="stat"><div class="label">${k}</div><div class="v">${v}</div></div>`).join("");
+  $("capMeter").hidden = !d.cap_gb;
+  if (d.cap_gb) { $("capBar").style.width = Math.min(100, d.pct) + "%"; $("capBar").style.background = `var(${d.pct >= 100 ? "--crit" : d.pct >= 80 ? "--warn" : "--good"})`; }
+  $("capApps").innerHTML = d.apps.map(a => `<div class="li"><span class="grow">${esc(cleanName(a.name))}</span><b>${fmtBytes(a.rx + a.tx)}</b></div>`).join("")
+    || `<div class="empty">${last?.app_net_ok === false ? "Run PerfMon as administrator to see data per app." : "No data per app yet."}</div>`;
+  if (document.activeElement !== $("capGb")) $("capGb").value = d.cap_gb;
+  if (document.activeElement !== $("capDay")) $("capDay").value = d.day;
+}
+$("capGb").onchange = async e => { await post("/api/settings", { data_cap: { gb: +e.target.value } }); loadDataCap(); };
+$("capDay").onchange = async e => { await post("/api/settings", { data_cap: { day: +e.target.value } }); loadDataCap(); };
+
+// ---- drive early warnings ----
+const LV = { crit: "--crit", warn: "--warn", ok: "--good", info: "--ink-3" };
+async function loadDiskWin(force) {
+  if (document.body.classList.contains("remote")) return;
+  $("dhWinMeta").textContent = "Checking…";
+  const ds = await getJ("/api/disk-health" + (force ? "?force=1" : ""));
+  $("dhWinMeta").textContent = "from Windows' drive reliability counters";
+  $("dhWin").innerHTML = ds.map(d => `<div class="li"><span class="grow"><b>${esc(d.name || "Drive")}</b> <span class="muted">${esc(d.media || "")}${d.size ? " · " + fmtBytes(d.size, 0) : ""}${d.hours != null ? ` · ${d.hours.toLocaleString()} hours on` : ""}${d.wear != null ? ` · ${d.wear}% of life used` : ""}${d.temp ? ` · ${d.temp} °C` : ""}</span>
+    ${d.warnings.map(([l, t]) => `<span style="display:block;color:var(${LV[l]})">${esc(t)}</span>`).join("") || `<span style="display:block;color:var(--good)">No warning signs.</span>`}</span>
+    <span class="chip" style="--c:var(${d.warnings.some(w => w[0] === "crit") ? "--crit" : d.warnings.length ? "--warn" : "--good"})">${esc(d.health || "–")}</span></div>`).join("")
+    || `<div class="empty">Windows didn't report any drives.</div>`;
+}
+$("dhWinRefresh").onclick = () => loadDiskWin(true);
+
+// ---- Windows updates & drivers ----
+async function loadUpdates(start) {
+  if (start) await post("/api/updates");
+  const st = await getJ("/api/updates"), r = st.result;
+  $("wuCheck").disabled = st.running;
+  $("wuMeta").textContent = st.running ? "Checking… this can take a minute" : st.done_at ? `checked ${ago(st.done_at)}` : "not checked yet";
+  if (r) {
+    $("wuFind").innerHTML = r.findings.map(f => `<div class="li"><span class="chip" style="--c:var(${LV[f.level]})">${{ crit: "Important", warn: "Check", ok: "OK", info: "Note" }[f.level]}</span><span class="grow">${esc(f.text)}</span></div>`).join("");
+    $("wuPending").innerHTML = r.pending.map(u => `<div class="li"><span class="grow">${esc(u.title)}</span>${u.severity ? `<span class="chip" style="--c:var(--warn)">${esc(u.severity)}</span>` : ""}</div>`).join("") || `<div class="empty">Nothing waiting</div>`;
+    $("wuDrivers").innerHTML = r.old_drivers.map(d => `<div class="li"><span class="grow">${esc(d.name)}<span class="t" style="display:block">${esc(d.maker || "")} · ${esc(d.version || "")}</span></span><b>${d.years} yrs</b></div>`).join("") || `<div class="empty">None</div>`;
+  }
+  if (st.running) setTimeout(() => loadUpdates(false), 3000);
+}
+$("wuCheck").onclick = () => loadUpdates(true);
+$("wuOpen").onclick = () => post("/api/open-settings", { page: "windowsupdate" });
+
+const PAGE_LOAD = { network: () => { loadSpeedHistory().catch(() => {}); loadDataCap().catch(() => {}); return loadNetwork(); },
+  storage: () => loadDiskWin(false).catch(() => {}), system: () => loadUpdates(false).catch(() => {}), history: loadHistory, startup: () => loadStartup(false),
   tools: () => { loadCleanup(); loadPlans(); pollStress(); pollLarge(); }, pcs: loadPeers, settings: loadSettings };
 const PAGE_POLL = { network: [loadNetwork, 5000], history: [loadHistory, 60000], pcs: [loadPeers, 5000], settings: [loadSettings, 15000] };
 let pollTimer = null, curPage = "overview";
