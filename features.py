@@ -366,7 +366,7 @@ class History:
                 for tbl in ("samples", "apps", "events"):
                     self.db.execute(f"DELETE FROM {tbl} WHERE t < ?", (cut,))
                 self.db.execute("DELETE FROM app_net WHERE day < ?",
-                                (time.strftime("%Y-%m-%d", time.localtime(now - 62 * 86400)),))
+                                (time.strftime("%Y-%m-%d", time.localtime(max(86400, now - 62 * 86400))),))
                 self.db.commit()
             self.last_prune = now
 
