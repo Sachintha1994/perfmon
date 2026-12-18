@@ -70,11 +70,11 @@ DEFAULTS = {
         "throttle": True,
     },
     "rules": [],                  # custom alert rules, see clean_rules()
-    "weekly_report": True,
+    "weekly_report": True,        # Monday notice that last week's report is ready
     "widget": {"on_start": False, "x": None, "y": None},  # mini widget: open with PerfMon, last position
     "game_mode": True,            # game overlay with FPS while a full-screen game runs
-    "agent": False,               # this PC only reports to another PC (no window, remote view on)        # Monday notice that last week's report is ready
-    "data_cap": {"gb": 0, "day": 1},  # monthly internet allowance (0 = off) and the day it resets        # Monday notice that last week's report is ready
+    "agent": False,               # this PC only reports to another PC (no window, remote view on)
+    "data_cap": {"gb": 0, "day": 1},  # monthly internet allowance (0 = off) and the day it resets
     "ping_host": "1.1.1.1",       # internet latency target ("" = gateway only)
     "history_days": 7,
     "speedtest_auto": 0,          # hours between automatic speed tests: 0 (off), 6 or 24
