@@ -1116,6 +1116,12 @@ class Handler(BaseHTTPRequestHandler):
             self._json(features.windows_events(force="force" in q))
         elif path == "/api/startup":
             self._json(features.startup_apps())
+        elif path == "/api/disk-health":
+            self._json(features.disk_reliability(0 if q.get("force") else 1800))
+        elif path == "/api/data-usage":
+            self._json(features.data_cap_status(store, settings.get("data_cap")))
+        elif path == "/api/updates":
+            self._json(features.UpdateCheck.state)
         elif path == "/api/spikes":
             self._json(store.spikes(max(1, min(_qnum(q, "hours", 24), 24 * 30))))
         elif path == "/api/troubleshoot":
@@ -1211,6 +1217,13 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/proc/kill":
             ok, msg = features.end_task(body.get("pid"))
             return self._json({"ok": ok, "message": msg}, 200 if ok else 400)
+        if route == "/api/open-settings":  # fixed ms-settings pages only
+            page = {"windowsupdate": "ms-settings:windowsupdate"}.get(body.get("page"))
+            if page and os.name == "nt":
+                os.startfile(page)
+            return self._json({"ok": bool(page)})
+        if route == "/api/updates":
+            return self._json({"started": features.UpdateCheck.start()})
         if route == "/api/startup":
             ok, msg = features.set_startup(str(body.get("id", "")), bool(body.get("enabled")))
             return self._json({"ok": ok, "message": msg}, 200 if ok else 400)
@@ -1343,6 +1356,14 @@ remote_server = None
 def weekly_report():
     return features.weekly_report_html(features.weekly_data(store, current_health(), features._EV_CACHE["data"]),
                                        platform.node())
+
+
+def disk_health_watch():
+    """Reads Windows' drive reliability counters now and then, so alerts can warn early."""
+    time.sleep(120)
+    while True:
+        _safe(features.disk_reliability, 0)
+        time.sleep(6 * 3600)
 
 
 def boot_impact_watch():
@@ -1560,6 +1581,7 @@ def main():
         store.add_speedtest(features.SpeedTest.state["result"])
     threading.Thread(target=speedtest_scheduler, daemon=True, name="speedtest-auto").start()
     threading.Thread(target=weekly_scheduler, daemon=True, name="weekly-report").start()
+    threading.Thread(target=disk_health_watch, daemon=True, name="disk-health").start()
     threading.Thread(target=boot_impact_watch, daemon=True, name="boot-impact").start()
     alerts = features.Alerts(settings, store, notify)
     netq = features.NetQuality(settings)
