@@ -396,13 +396,21 @@ function render(s) {
 }
 
 // ================= mini overlay =================
-const MINI = location.hash === "#mini";
+const GAME = location.hash === "#game", MINI = location.hash === "#mini" || GAME;
 function renderMini(s) {
   const bar = (id, v, c) => { const e = $(id); e.style.width = Math.min(100, v) + "%"; e.parentElement.style.setProperty("--c", `var(${c})`); };
   $("mvCpu").textContent = pct(s.cpu); bar("mvCpuB", s.cpu, level(s.cpu)[1]);
   $("mvMem").textContent = pct(s.mem.percent); bar("mvMemB", s.mem.percent, memLevel(s.mem.percent)[1]);
   const t = s.temps?.cpu; $("mvTemp").textContent = fmtT(t); $("mvTemp").style.color = t != null ? `var(${tempLevel("cpu", t)[1]})` : "";
   $("mvNet").textContent = `${fmtRate(s.net.rx)} / ${fmtRate(s.net.tx)}`;
+  if (GAME) {
+    const g = s.game || {}, gpu = (s.temps?.gpus || [])[0] || {};
+    $("mvGame").textContent = g.name ? cleanName(g.name) : "FPS";
+    $("mvFps").textContent = g.fps != null ? Math.round(g.fps) : "–";
+    $("mvLow").textContent = g.fps_ok === false ? "FPS needs admin" : g.low1 != null ? `1% low ${Math.round(g.low1)}` : "";
+    $("mvGpu").textContent = gpu.load != null ? pct(gpu.load) : "–";
+    $("mvGpuT").textContent = gpu.temp != null ? fmtT(gpu.temp) : "";
+  }
 }
 
 // ================= alert banner (Overview) =================
@@ -1287,7 +1295,13 @@ async function pollLarge() {
 $("lfScan").onclick = async () => { await post("/api/largefiles"); pollLarge(); };
 
 // ================= other PCs =================
+async function loadFound() {
+  const f = await getJ("/api/peers/found");
+  $("foundCard").hidden = !f.length;
+  $("foundList").innerHTML = f.map(p => `<div class="li"><span class="grow"><b>${esc(p.name)}</b> <span class="muted">${esc(p.ip)} · PerfMon ${esc(p.version)}</span></span><span class="muted">${ago(p.seen)}</span></div>`).join("");
+}
 async function loadPeers() {
+  loadFound().catch(() => {});
   const peers = await getJ("/api/peers");
   $("peerCards").innerHTML = peers.map((p, i) => {
     const head = `<div class="card-h"><h3>${esc(p.name)}</h3><button class="small danger" onclick="removePeer(${i})">Remove</button></div>`;
@@ -1323,6 +1337,7 @@ async function loadSettings() {
   [["alCpuTemp", "cpu_temp"], ["alCpuLoad", "cpu_load"], ["alCpuMins", "cpu_load_mins"], ["alMem", "mem"], ["alDisk", "disk_free_gb"], ["alBat", "battery_low"]]
     .forEach(([id, k]) => { if (document.activeElement !== $(id)) $(id).value = a[k]; });
   $("setWeekly").checked = c.weekly_report;
+  $("setWidget").checked = c.widget.on_start; $("setGame").checked = c.game_mode; $("setAgent").checked = c.agent;
   renderRules(c.rules || []);
   $("remEnabled").checked = c.remote.enabled;
   $("remUrls").innerHTML = c.remote.enabled
@@ -1343,6 +1358,9 @@ $("alThrottle").onchange = e => saveCfg({ alerts: { throttle: e.target.checked }
 [["alCpuTemp", "cpu_temp"], ["alCpuLoad", "cpu_load"], ["alCpuMins", "cpu_load_mins"], ["alMem", "mem"], ["alDisk", "disk_free_gb"], ["alBat", "battery_low"]]
   .forEach(([id, k]) => $(id).onchange = e => saveCfg({ alerts: { [k]: +e.target.value } }));
 $("alTest").onclick = async () => { await post("/api/alerts/test"); $("alTest").textContent = "Sent. Check your notifications"; };
+$("setWidget").onchange = e => saveCfg({ widget: { on_start: e.target.checked } });
+$("setGame").onchange = e => saveCfg({ game_mode: e.target.checked });
+$("setAgent").onchange = e => { if (!e.target.checked || confirm("Agent mode: next time PerfMon starts on this PC it won't open a window, and other PCs on your network with the link can watch it (read-only). Turn it on?")) saveCfg({ agent: e.target.checked }); else e.target.checked = false; };
 $("setWeekly").onchange = e => saveCfg({ weekly_report: e.target.checked });
 const RULE_U = { cpu: "%", mem: "%", app_cpu: "%", cpu_temp: "°C", gpu_temp: "°C", app_mem: "GB" };
 function ruleLabel(r) {
@@ -1383,7 +1401,7 @@ function onPage(page) {
 
 // ================= boot =================
 (async () => {
-  if (MINI) { document.body.classList.add("mini"); await loadCfg().catch(() => {}); return connect(); }
+  if (MINI) { document.body.classList.add("mini"); if (GAME) document.body.classList.add("game"); await loadCfg().catch(() => {}); return connect(); }
   info = await (await fetch("/api/info")).json();
   if (info.remote) { document.body.classList.add("remote"); moveNavInd(true); }
   await loadCfg().catch(() => {});

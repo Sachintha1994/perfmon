@@ -509,6 +509,8 @@ class Sampler(threading.Thread):
                 snap[k] = self.latest.get(k)
         snap["temps"] = self.thermals.read(snap.get("gpu"))
         snap["throttle"] = self.throttle.check(snap)
+        features.GameMode.tick()
+        snap["game"] = dict(features.GameMode.state) if features.GameMode.state["name"] else None
         if netq:
             snap["netq"] = netq.state()
         snap["alerts"] = list(alerts.recent)[:5] if alerts else []
@@ -1116,6 +1118,9 @@ class Handler(BaseHTTPRequestHandler):
             self._json(features.windows_events(force="force" in q))
         elif path == "/api/startup":
             self._json(features.startup_apps())
+        elif path == "/api/peers/found":
+            features.Discovery.listen()
+            self._json(features.Discovery.list())
         elif path == "/api/spikes":
             self._json(store.spikes(max(1, min(_qnum(q, "hours", 24), 24 * 30))))
         elif path == "/api/troubleshoot":
@@ -1345,6 +1350,44 @@ def weekly_report():
                                        platform.node())
 
 
+def game_watch():
+    """Starts and stops game mode as full-screen games come and go."""
+    features.GameMode.exe = str(APP_DIR / "PresentMon.exe")
+    while True:
+        try:
+            fa = features.fullscreen_app() if settings.get("game_mode") else None
+            cur = features.GameMode.state["pid"]
+            if fa and fa[0] != cur:
+                features.GameMode.start(*fa)
+                store.log_event("game", f"Game mode: {fa[1]}")
+                show_game_overlay(True)
+            elif fa:
+                _game_gone.away = None
+            elif cur and (not psutil.pid_exists(cur) or _game_gone()):
+                features.GameMode.stop()
+                show_game_overlay(False)
+        except Exception:
+            pass
+        time.sleep(2)
+
+
+def _game_gone():
+    """A game that's no longer in front for 10 s (alt-tabbed away for a while, or closed)."""
+    _game_gone.away = getattr(_game_gone, "away", None) or time.time()
+    if time.time() - _game_gone.away >= 10:
+        _game_gone.away = None
+        return True
+    return False
+
+
+def agent_beacon():
+    """In agent mode, tell other PerfMons on the network that this PC can be watched."""
+    while True:
+        if settings.get("agent") and remote_server is not None:
+            features.Discovery.announce(features.beacon_payload(platform.node(), settings.get("remote", "port"), APP_VERSION))
+        time.sleep(15)
+
+
 def boot_impact_watch():
     """Measures startup apps during the first 15 minutes after boot (PerfMon itself starts at
     sign-in), so Startup apps can show their impact later."""
@@ -1394,7 +1437,7 @@ def speedtest_scheduler():
 def apply_settings():
     """Start or stop the LAN remote view to match settings."""
     global remote_server
-    want = settings.get("remote", "enabled")
+    want = settings.get("remote", "enabled") or settings.get("agent")
     if want and remote_server is None:
         try:
             remote_server = ExclusiveServer(("0.0.0.0", settings.get("remote", "port")), RemoteHandler)
@@ -1460,15 +1503,44 @@ def toggle_overlay():
         w, overlay_window = overlay_window, None
         w.destroy()
         return
+    w = settings.get("widget")
+    x = w["x"] if isinstance(w.get("x"), int) else max(0, _screen_w() - 270)
+    y = w["y"] if isinstance(w.get("y"), int) else 40
     overlay_window = webview.create_window(
         "PerfMon mini", app_url("mini"), width=250, height=176, resizable=False, frameless=True,
-        easy_drag=True, on_top=True, background_color="#070707",
-        x=max(0, _screen_w() - 270), y=40)
+        easy_drag=True, on_top=True, background_color="#070707", x=x, y=y)
 
     def gone():
         global overlay_window
         overlay_window = None
     overlay_window.events.closed += gone
+    moved = getattr(overlay_window.events, "moved", None)
+    if moved is not None:  # pywebview 5+: remember where the user put the widget
+        moved += lambda mx, my: settings.update({"widget": {"x": int(mx), "y": int(my)}})
+
+
+game_window = None
+
+
+def show_game_overlay(on):
+    """A small always-on-top FPS box in the top-left corner while a game runs."""
+    global game_window
+    try:
+        import webview
+    except ImportError:
+        return
+    if not on:
+        w, game_window = game_window, None
+        if w is not None:
+            try:
+                w.destroy()
+            except Exception:
+                pass
+        return
+    if game_window is None and main_window is not None:
+        game_window = webview.create_window("PerfMon game", app_url("game"), width=250, height=176, resizable=False,
+                                            frameless=True, easy_drag=True, on_top=True, focus=False,
+                                            background_color="#070707", x=16, y=16)
 
 
 def _screen_w():
@@ -1560,6 +1632,8 @@ def main():
         store.add_speedtest(features.SpeedTest.state["result"])
     threading.Thread(target=speedtest_scheduler, daemon=True, name="speedtest-auto").start()
     threading.Thread(target=weekly_scheduler, daemon=True, name="weekly-report").start()
+    threading.Thread(target=game_watch, daemon=True, name="game-mode").start()
+    threading.Thread(target=agent_beacon, daemon=True, name="agent-beacon").start()
     threading.Thread(target=boot_impact_watch, daemon=True, name="boot-impact").start()
     alerts = features.Alerts(settings, store, notify)
     netq = features.NetQuality(settings)
@@ -1585,7 +1659,7 @@ def main():
     if not use_browser:
         try:
             import webview
-            minimized = "--minimized" in sys.argv
+            minimized = "--minimized" in sys.argv or settings.get("agent")
             # open maximized: always fits the screen, whatever the display scaling
             global window_hidden
             window_hidden = minimized
@@ -1620,6 +1694,8 @@ def main():
             main_window.events.closing += on_closing
             # dark title bar from the first frame; the page then sends its exact colours
             main_window.events.shown += lambda: titlebar.apply(MAIN_TITLE, **titlebar.DEFAULT)
+            if settings.get("widget", "on_start") and not settings.get("agent"):
+                threading.Thread(target=lambda: (time.sleep(3), toggle_overlay()), daemon=True).start()
             webview.start()
             quit_app()
             return

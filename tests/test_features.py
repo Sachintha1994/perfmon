@@ -347,3 +347,36 @@ def test_cleanup_scans_and_removes_old_browser_cache(tmp_path, monkeypatch):
     assert item["files"] == 1 and item["size"] == 1000
     assert features.cleanup_run(["browser"])["freed"] == 1000
     assert not old.exists() and new.exists()
+
+
+def test_fps_meter():
+    m = features.FpsMeter()
+    m.feed("Application,ProcessID,SwapChainAddress,Runtime,SyncInterval,PresentFlags,MsBetweenPresents,MsInPresentAPI")
+    for i in range(99):
+        m.feed(f"game.exe,1,0x1,DXGI,0,0,{16.0},0.1", now=i * 0.016)
+    m.feed("game.exe,1,0x1,DXGI,0,0,50.0,0.1", now=1.6)
+    m.feed("bad line", now=1.6)
+    st = m.stats(now=1.6)
+    assert 58 < st["fps"] < 63 and st["low1"] == 20.0
+    assert features.FpsMeter().stats() == {"fps": None, "low1": None}
+
+
+def test_game_mode_without_presentmon(monkeypatch):
+    features.GameMode.exe = None
+    features.GameMode.start(1234, "game.exe")
+    assert features.GameMode.state["name"] == "game.exe" and features.GameMode.state["fps_ok"] is False
+    features.GameMode.stop()
+    assert features.GameMode.state["name"] is None
+
+
+def test_beacon_round_trip():
+    b = features.parse_beacon(features.beacon_payload("Kitchen <PC>", 8766, "1.7.0"), "192.168.1.20")
+    assert b["name"] == "Kitchen PC" and b["url"] == "http://192.168.1.20:8766/" and b["version"] == "1.7.0"
+    assert features.parse_beacon(b"junk", "1.2.3.4") is None
+    assert features.parse_beacon(b'{"perfmon":1,"port":99999}', "1.2.3.4") is None
+
+
+def test_widget_game_agent_settings(settings):
+    d = settings.update({"widget": {"on_start": True, "x": 100, "y": True}, "game_mode": False, "agent": "yes"})
+    assert d["widget"] == {"on_start": True, "x": 100, "y": None}
+    assert d["game_mode"] is False and d["agent"] is False
