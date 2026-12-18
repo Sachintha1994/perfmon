@@ -4,6 +4,7 @@ verifies them against pinned SHA-256 hashes (from the projects' GitHub releases)
 
   vendor/LibreHardwareMonitor/   LibreHardwareMonitor 0.9.6 (MPL-2.0) - reads sensors
   vendor/PawnIO_setup.exe        PawnIO 2.2.0 (GPL-2.0) - signed driver LHM uses for CPU sensors
+  vendor/PresentMon.exe          PresentMon 2.6.1 (MIT, Intel) - frame rate for game mode
 
 Run by build.bat; safe to re-run (skips downloads that are already verified).
 """
@@ -30,6 +31,12 @@ COMPONENTS = [
         "url": "https://github.com/namazso/PawnIO.Setup/releases/download/2.2.0/PawnIO_setup.exe",
         "sha256": "1f519a22e47187f70a1379a48ca604981c4fcf694f4e65b734aaa74a9fba3032",
         "file": "PawnIO_setup-2.2.0.exe",
+    },
+    {
+        "name": "PresentMon 2.6.1",
+        "url": "https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/PresentMon-2.6.1-x64.exe",
+        "sha256": "809c339627136cb618b1c702a330045614d90bed42a9a4c74f0d817d8142845a",
+        "file": "PresentMon-2.6.1-x64.exe",
     },
 ]
 
@@ -62,7 +69,7 @@ def fetch(c):
 
 def main():
     DL.mkdir(parents=True, exist_ok=True)
-    lhm_zip, pawnio = (fetch(c) for c in COMPONENTS)
+    lhm_zip, pawnio, presentmon = (fetch(c) for c in COMPONENTS)
 
     out = VENDOR / "LibreHardwareMonitor"
     if out.exists():
@@ -78,6 +85,7 @@ def main():
     if not (out / "LibreHardwareMonitor.exe").exists():
         sys.exit("LibreHardwareMonitor.exe not found in the zip")
     shutil.copy2(pawnio, VENDOR / "PawnIO_setup.exe")
+    shutil.copy2(presentmon, VENDOR / "PresentMon.exe")
     print("  vendor/ ready")
 
 

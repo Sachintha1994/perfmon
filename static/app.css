@@ -434,6 +434,11 @@ body.mini { display: block; overflow: hidden; background: var(--bg); }
 body.mini aside, body.mini main { display: none; }
 body.mini #miniView { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 12px; height: 100vh; -webkit-app-region: drag; }
 #miniView .m { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; }
+#miniView .g-only { display: none; }
+body.game #miniView .g-only { display: block; }
+body.game #miniView .g-hide { display: none; }
+body.game #miniView .g-fps b { font-size: 26px; color: var(--acc-a); }
+#miniView .m small { display: block; font-size: 10.5px; }
 #miniView .m span { font-size: 11px; color: var(--ink-2); display: block; }
 #miniView .m b { font-size: 20px; font-variant-numeric: tabular-nums; }
 #miniView .m i { display: block; height: 4px; border-radius: 2px; background: var(--track); margin-top: 4px; overflow: hidden; }
