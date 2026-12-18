@@ -472,6 +472,9 @@
   <!-- OTHER PCS -->
   <section class="page" id="p-pcs">
     <div class="page-head"><div><h1>Other PCs</h1><p>Watch other computers running PerfMon on your network</p></div></div>
+    <div class="card" style="margin-bottom:16px" id="foundCard" hidden><div class="card-h"><h3>Found on your network</h3><span class="muted">PCs in agent mode or with remote view on</span></div>
+      <div class="list" id="foundList"></div>
+      <p class="note">To add one, open PerfMon on that PC, copy the link from Settings → Remote view and paste it below.</p></div>
     <div class="card" style="margin-bottom:16px">
       <div class="toolbar" style="margin:0"><input type="text" id="peerUrl" placeholder="Paste the link from the other PC (http://…?token=…)" style="flex:1;min-width:320px">
         <input type="text" id="peerName" placeholder="Name (optional)" style="width:180px"><button class="cta" id="peerAdd">Add PC</button></div>
@@ -508,6 +511,9 @@
           <label>Refresh every</label><div class="seg" id="setInterval"><button data-v="1">1 s</button><button data-v="2">2 s</button><button data-v="5">5 s</button></div>
           <label>Keep history for</label><div class="seg" id="setDays"><button data-v="1">1 day</button><button data-v="7">7 days</button><button data-v="30">30 days</button></div>
           <label>Closing the window keeps PerfMon in the tray<small>Alerts keep working. Quit from the tray icon.</small></label><label class="switch"><input type="checkbox" id="setTray"><i></i></label>
+          <label>Open the mini widget with PerfMon<small>A small always-on-top CPU, memory and temperature box. Drag it anywhere; it remembers the spot.</small></label><label class="switch"><input type="checkbox" id="setWidget"><i></i></label>
+          <label>Game mode<small>While a full-screen game runs, show FPS, CPU and GPU in a small overlay. FPS needs PerfMon to run as administrator.</small></label><label class="switch"><input type="checkbox" id="setGame"><i></i></label>
+          <label>Agent mode<small>For a PC you only watch from another PC: no window, remote view on, and it shows up under Other PCs on your network.</small></label><label class="switch"><input type="checkbox" id="setAgent"><i></i></label>
           <label>Ping target for internet quality<small>Leave empty to only test your router.</small></label><input type="text" id="setPing" style="width:160px">
         </div></div>
       <div class="card c6"><div class="card-h"><h3>Alerts</h3><span class="muted">Windows notifications</span></div>
@@ -544,10 +550,12 @@
 </main>
 
 <div id="miniView">
+  <div class="m g-only g-fps"><span id="mvGame">FPS</span><b id="mvFps">–</b><small class="muted" id="mvLow"></small></div>
+  <div class="m g-only"><span>GPU</span><b id="mvGpu">–</b><small class="muted" id="mvGpuT"></small></div>
   <div class="m"><span>CPU</span><b id="mvCpu">–</b><i><em id="mvCpuB"></em></i></div>
   <div class="m"><span>Memory</span><b id="mvMem">–</b><i><em id="mvMemB"></em></i></div>
   <div class="m"><span>CPU temp</span><b id="mvTemp">–</b></div>
-  <div class="m"><span>Network ↓ / ↑</span><b id="mvNet" style="font-size:13px">–</b></div>
+  <div class="m g-hide"><span>Network ↓ / ↑</span><b id="mvNet" style="font-size:13px">–</b></div>
 </div>
 
 <script src="/app.js"></script>

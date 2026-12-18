@@ -41,6 +41,7 @@ Source: "..\vendor\LibreHardwareMonitor\*"; DestDir: "{app}\LibreHardwareMonitor
 ; preset: local-only web server for PerfMon, minimized to tray; keep the user's own settings on upgrade
 Source: "LibreHardwareMonitor.config"; DestDir: "{app}\LibreHardwareMonitor"; Tasks: sensors; Flags: onlyifdoesntexist
 Source: "sensors.ps1"; DestDir: "{app}\tools"; Flags: ignoreversion
+Source: "..\vendor\PresentMon.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\vendor\PawnIO_setup.exe"; DestDir: "{tmp}"; Tasks: sensors; Flags: deleteafterinstall
 Source: "THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
