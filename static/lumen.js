@@ -145,7 +145,7 @@ function palCmds() {
   const pages = [...document.querySelectorAll("#nav a")].filter(a => a.offsetParent).map(a =>
     [[...a.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join("").trim(), "Page", () => go(a.dataset.page)]);
   const apps = (last?.procs_cpu || []).filter(p => p.pid > 4).slice(0, 6).map(p => [`End ${cleanName?.(p.name) ?? p.name}`, `App · ${Math.round(p.cpu ?? 0)}% CPU`, () => endTask(p.pid, cleanName?.(p.name) ?? p.name)]);
-  return [...pages, ["Zen mode", "View", () => zen(true)],
+  return [...pages, ["Ask PerfMon", "Chat", () => openAsk(true)], ["Zen mode", "View", () => zen(true)],
     ["Switch light / dark", "Look", () => $("themeBtn").click()], [paused ? "Resume live updates" : "Pause live updates", "Action", () => $("pauseBtn").click()],
     ["Glass: " + (root.dataset.glass === "lite" ? "switch to Full" : "switch to Lite"), "Look", () => setGlass(root.dataset.glass === "lite" ? "full" : "lite")], ...apps];
 }
