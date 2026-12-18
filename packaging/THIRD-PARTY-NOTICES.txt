@@ -37,3 +37,12 @@ removed when PerfMon is uninstalled, because other tools may use it.
 
 PerfMon also bundles the Python runtime and libraries listed in the
 project README (psutil, pywebview, pythonnet), under their own licenses.
+
+
+PresentMon 2.6.1
+----------------
+Measures a game's frame rate (FPS) for PerfMon's game mode.
+License:  MIT (licenses\PresentMon-MIT.txt)
+Source:   https://github.com/GameTechDev/PresentMon
+Binary:   https://github.com/GameTechDev/PresentMon/releases/tag/v2.6.1
+Installed to: <PerfMon folder>\PresentMon.exe

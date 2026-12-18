@@ -70,8 +70,11 @@ DEFAULTS = {
         "throttle": True,
     },
     "rules": [],                  # custom alert rules, see clean_rules()
-    "weekly_report": True,
-    "data_cap": {"gb": 0, "day": 1},  # monthly internet allowance (0 = off) and the day it resets        # Monday notice that last week's report is ready
+    "weekly_report": True,        # Monday notice that last week's report is ready
+    "widget": {"on_start": False, "x": None, "y": None},  # mini widget: open with PerfMon, last position
+    "game_mode": True,            # game overlay with FPS while a full-screen game runs
+    "agent": False,               # this PC only reports to another PC (no window, remote view on)
+    "data_cap": {"gb": 0, "day": 1},  # monthly internet allowance (0 = off) and the day it resets
     "ping_host": "1.1.1.1",       # internet latency target ("" = gateway only)
     "history_days": 7,
     "speedtest_auto": 0,          # hours between automatic speed tests: 0 (off), 6 or 24
@@ -200,6 +203,18 @@ class Settings:
             clean["alerts"] = ca
         if isinstance(patch.get("rules"), list):
             clean["rules"] = clean_rules(patch["rules"])
+        w = patch.get("widget")
+        if isinstance(w, dict):
+            cw = {}
+            if isinstance(w.get("on_start"), bool):
+                cw["on_start"] = w["on_start"]
+            for k in ("x", "y"):
+                if isinstance(w.get(k), int) and not isinstance(w[k], bool) and -20000 <= w[k] <= 20000:
+                    cw[k] = w[k]
+            clean["widget"] = cw
+        for k in ("game_mode", "agent"):
+            if isinstance(patch.get(k), bool):
+                clean[k] = patch[k]
         dc = patch.get("data_cap")
         if isinstance(dc, dict):
             cd = {}
@@ -2269,6 +2284,194 @@ td{{padding:4px 8px 4px 0}}.score{{font-size:40px;font-weight:700;margin:0}}.sco
 
 
 # --------------------------------------------------------------------------- #
+# Game mode: notice a full-screen game, measure its FPS with PresentMon (MIT, Intel)
+# --------------------------------------------------------------------------- #
+NOT_GAMES = {"explorer.exe", "perfmon.exe", "python.exe", "pythonw.exe", "chrome.exe", "msedge.exe", "firefox.exe",
+             "brave.exe", "opera.exe", "vlc.exe", "mpc-hc64.exe", "wmplayer.exe", "powerpnt.exe", "applicationframehost.exe",
+             "searchhost.exe", "startmenuexperiencehost.exe", "shellexperiencehost.exe", "lockapp.exe", "textinputhost.exe",
+             "msedgewebview2.exe", "zoom.exe", "teams.exe", "ms-teams.exe", "obs64.exe", "code.exe"}
+
+
+def fullscreen_app():
+    """(pid, exe name) of the app filling the whole screen in the foreground, or None."""
+    if os.name != "nt":
+        return None
+    from ctypes import wintypes as wt
+    u = ctypes.windll.user32
+    hwnd = u.GetForegroundWindow()
+    if not hwnd or hwnd in (u.GetDesktopWindow(), u.GetShellWindow()):
+        return None
+    r = wt.RECT()
+    if not u.GetWindowRect(hwnd, ctypes.byref(r)):
+        return None
+
+    class MONITORINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wt.DWORD), ("rcMonitor", wt.RECT), ("rcWork", wt.RECT), ("dwFlags", wt.DWORD)]
+    mi = MONITORINFO(ctypes.sizeof(MONITORINFO))
+    if not u.GetMonitorInfoW(u.MonitorFromWindow(hwnd, 2), ctypes.byref(mi)):
+        return None
+    m = mi.rcMonitor
+    if (r.left, r.top, r.right, r.bottom) != (m.left, m.top, m.right, m.bottom):
+        return None
+    pid = wt.DWORD()
+    u.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    try:
+        name = psutil.Process(pid.value).name()
+    except (psutil.NoSuchProcess, psutil.AccessDenied):
+        return None
+    return None if name.lower() in NOT_GAMES else (pid.value, name)
+
+
+class FpsMeter:
+    """Turns PresentMon's CSV lines into frames per second and the 1% low, over the last 2 seconds."""
+
+    def __init__(self, window=2.0):
+        self.window, self.col, self.frames = window, None, deque()
+
+    def feed(self, line, now=None):
+        cells = line.strip().split(",")
+        if self.col is None:
+            for name in ("MsBetweenPresents", "FrameTime", "msBetweenPresents"):
+                if name in cells:
+                    self.col = cells.index(name)
+                    return
+            return
+        try:
+            ms = float(cells[self.col])
+        except (IndexError, ValueError):
+            return
+        if ms <= 0:
+            return
+        now = time.monotonic() if now is None else now
+        self.frames.append((now, ms))
+        while self.frames and now - self.frames[0][0] > self.window:
+            self.frames.popleft()
+
+    def stats(self, now=None):
+        now = time.monotonic() if now is None else now
+        fr = [ms for t, ms in self.frames if now - t <= self.window]
+        if len(fr) < 2:
+            return {"fps": None, "low1": None}
+        worst = sorted(fr, reverse=True)[:max(1, len(fr) // 100)]
+        return {"fps": round(1000 / (sum(fr) / len(fr)), 1), "low1": round(1000 / (sum(worst) / len(worst)), 1)}
+
+
+class GameMode:
+    state = {"name": None, "pid": None, "fps": None, "low1": None, "fps_ok": None, "since": None}
+    _proc = None
+    _meter = None
+    exe = None   # PresentMon.exe, set by the server when it is bundled
+
+    @classmethod
+    def start(cls, pid, name):
+        cls.stop()
+        cls.state = {"name": name, "pid": pid, "fps": None, "low1": None, "fps_ok": None, "since": time.time()}
+        if not cls.exe or not os.path.exists(cls.exe):
+            cls.state["fps_ok"] = False
+            return
+        cls._meter = FpsMeter()
+        try:
+            cls._proc = subprocess.Popen(
+                [cls.exe, "--process_id", str(pid), "--output_stdout", "--no_console_stats", "--v1_metrics",
+                 "--session_name", "PerfMonFPS", "--stop_existing_session", "--terminate_on_proc_exit"],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, creationflags=NO_WINDOW)
+        except OSError:
+            cls.state["fps_ok"] = False
+            return
+        threading.Thread(target=cls._read, args=(cls._proc, cls._meter), daemon=True).start()
+
+    @classmethod
+    def _read(cls, proc, meter):
+        for line in proc.stdout:
+            meter.feed(line)
+            if meter.frames:
+                cls.state.update(meter.stats(), fps_ok=True)
+        if cls._proc is proc and not meter.frames:
+            cls.state["fps_ok"] = False   # PresentMon needs administrator rights (or Performance Log Users)
+
+    @classmethod
+    def tick(cls):
+        if cls._meter is not None and cls.state["fps_ok"]:
+            cls.state.update(cls._meter.stats())
+
+    @classmethod
+    def stop(cls):
+        p, cls._proc, cls._meter = cls._proc, None, None
+        if p is not None:
+            try:
+                p.kill()
+            except OSError:
+                pass
+        cls.state = {"name": None, "pid": None, "fps": None, "low1": None, "fps_ok": None, "since": None}
+
+
+# --------------------------------------------------------------------------- #
+# Finding other PCs: an agent announces itself on the local network (UDP broadcast). The
+# announcement carries no secret; adding the PC still needs the link with its token.
+# --------------------------------------------------------------------------- #
+DISCOVERY_PORT = 8767
+
+
+def beacon_payload(name, port, version):
+    return json.dumps({"perfmon": 1, "name": str(name)[:60], "port": int(port), "version": str(version)[:20]}).encode()
+
+
+def parse_beacon(data, ip):
+    try:
+        d = json.loads(data.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(d, dict) or d.get("perfmon") != 1 or not isinstance(d.get("port"), int) \
+            or not 1 <= d["port"] <= 65535:
+        return None
+    name = re.sub(r"[^\w .\-]", "", str(d.get("name", "")))[:60] or ip
+    return {"ip": ip, "name": name, "port": d["port"], "version": re.sub(r"[^\w.\-]", "", str(d.get("version", "")))[:20],
+            "url": f"http://{ip}:{d['port']}/", "seen": time.time()}
+
+
+class Discovery:
+    found = {}
+    _listening = False
+
+    @classmethod
+    def listen(cls):
+        if cls._listening:
+            return
+        cls._listening = True
+
+        def run():
+            try:
+                s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                s.bind(("", DISCOVERY_PORT))
+            except OSError:
+                cls._listening = False
+                return
+            while True:
+                try:
+                    data, (ip, _) = s.recvfrom(2048)
+                except OSError:
+                    continue
+                b = parse_beacon(data, ip)
+                if b and ip not in lan_ips():
+                    cls.found[ip] = b
+
+        threading.Thread(target=run, daemon=True, name="discovery").start()
+
+    @classmethod
+    def list(cls):
+        now = time.time()
+        return sorted((b for b in cls.found.values() if now - b["seen"] < 120), key=lambda b: b["name"].lower())
+
+    @staticmethod
+    def announce(payload):
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            s.sendto(payload, ("255.255.255.255", DISCOVERY_PORT))
+            s.close()
+        except OSError:
+            pass
 # Internet data allowance
 # --------------------------------------------------------------------------- #
 def cap_period_start(day, now=None):
