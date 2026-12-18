@@ -1057,6 +1057,7 @@ Object.assign(charts, { ping: pingChart, ...Object.fromEntries(Object.entries(hC
 let healthGauge = null;
 async function loadHistory() {
   loadHeatmap();
+  loadSpikes().catch(() => {});
   loadBatteryReport().catch(() => {});
   const [r, s] = await Promise.all([getJ(`/api/history/range?hours=${histHours}`), getJ(`/api/summary?hours=${histHours}`)]);
   const ix = Object.fromEntries(r.cols.map((c, i) => [c, i]));
@@ -1086,6 +1087,22 @@ async function loadHistory() {
   $("sumEvents").innerHTML = s.events.map(e => `<div class="li"><span class="chip" style="--c:var(${e.kind === "alert" ? "--warn" : "--good"})">${e.kind}</span>
     <span class="grow">${esc(e.text)}</span><span class="t">${when(e.t)}</span></div>`).join("") || `<div class="empty">No alerts. All quiet.</div>`;
 }
+// ---- "what happened?": high-load stretches with the apps that were busy ----
+const dur = s => s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`;
+async function loadSpikes() {
+  const sp = await getJ(`/api/spikes?hours=${histHours}`);
+  $("spikeMeta").textContent = sp.length ? `${sp.length} busy moment${sp.length === 1 ? "" : "s"} in this period` : "times the CPU or memory ran high, and which apps were busy";
+  $("spikeList").innerHTML = sp.map(x => `<details class="li spike"><summary>
+      <span class="chip" style="--c:var(${x.kind === "cpu" ? "--serious" : "--warn"})">${x.kind === "cpu" ? `CPU ${Math.round(x.cpu_max)}%` : `RAM ${Math.round(x.mem_max)}%`}</span>
+      <span class="grow"><b>${when(x.start)}</b> <span class="muted">for ${dur(x.secs)}${x.apps[0] ? ` · mostly ${esc(cleanName(x.apps[0].name))}` : ""}</span></span></summary>
+      <div class="spike-body">${x.apps.map(a => `<div class="row"><span class="grow">${esc(cleanName(a.name))}</span><span class="muted">${a.cpu.toFixed(1)}% CPU · ${fmtBytes(a.mem)}</span></div>`).join("")
+        || `<div class="muted">No app details were saved for this moment.</div>`}
+        ${x.events.map(e => `<div class="row muted">${esc(e.text)}</div>`).join("")}</div></details>`).join("")
+    || `<div class="empty">No busy moments. CPU stayed under 85% and memory under 90%.</div>`;
+}
+$("weeklyBtn").onclick = async () => { $("weeklyBtn").textContent = "Building…";
+  const r = await post("/api/export", { kind: "weekly" }); $("weeklyBtn").textContent = r.ok ? "Opened in your browser" : "Couldn't build it";
+  setTimeout(() => $("weeklyBtn").textContent = "Weekly report", 4000); };
 // ---- activity heatmap: average load per day × hour ----
 let heatMetric = "cpu", heatKey = "";
 const heatLevel = v => v == null ? "" : v >= 75 ? "l4" : v >= 50 ? "l3" : v >= 25 ? "l2" : v >= 5 ? "l1" : "";
@@ -1295,6 +1312,8 @@ async function loadSettings() {
   $("alEnabled").checked = a.enabled; $("alThrottle").checked = a.throttle;
   [["alCpuTemp", "cpu_temp"], ["alCpuLoad", "cpu_load"], ["alCpuMins", "cpu_load_mins"], ["alMem", "mem"], ["alDisk", "disk_free_gb"], ["alBat", "battery_low"]]
     .forEach(([id, k]) => { if (document.activeElement !== $(id)) $(id).value = a[k]; });
+  $("setWeekly").checked = c.weekly_report;
+  renderRules(c.rules || []);
   $("remEnabled").checked = c.remote.enabled;
   $("remUrls").innerHTML = c.remote.enabled
     ? (c.remote.running ? c.remote.urls.map(u => `<div class="li"><span class="mono grow">${esc(u)}</span><button class="small" onclick="navigator.clipboard.writeText('${esc(u)}');this.textContent='Copied'">Copy</button></div>`).join("")
@@ -1314,6 +1333,30 @@ $("alThrottle").onchange = e => saveCfg({ alerts: { throttle: e.target.checked }
 [["alCpuTemp", "cpu_temp"], ["alCpuLoad", "cpu_load"], ["alCpuMins", "cpu_load_mins"], ["alMem", "mem"], ["alDisk", "disk_free_gb"], ["alBat", "battery_low"]]
   .forEach(([id, k]) => $(id).onchange = e => saveCfg({ alerts: { [k]: +e.target.value } }));
 $("alTest").onclick = async () => { await post("/api/alerts/test"); $("alTest").textContent = "Sent. Check your notifications"; };
+$("setWeekly").onchange = e => saveCfg({ weekly_report: e.target.checked });
+const RULE_U = { cpu: "%", mem: "%", app_cpu: "%", cpu_temp: "°C", gpu_temp: "°C", app_mem: "GB" };
+function ruleLabel(r) {
+  const what = { cpu: "Total CPU", mem: "Total memory", cpu_temp: "CPU temperature", gpu_temp: "GPU temperature",
+    app_cpu: `${r.app} CPU`, app_mem: `${r.app} memory` }[r.metric];
+  return `${what} above ${r.value}${RULE_U[r.metric] === "%" ? "" : " "}${RULE_U[r.metric]}${r.mins ? ` for ${r.mins} min` : ""}`;
+}
+let rules = [];
+function renderRules(list) {
+  rules = list;
+  $("ruleMeta").textContent = list.length ? `${list.length} of 20` : "";
+  $("ruleList").innerHTML = list.map((r, i) => `<div class="li"><span class="grow">${esc(ruleLabel(r))}</span><button class="small" data-i="${i}">Remove</button></div>`).join("")
+    || `<div class="empty">No alerts of your own yet. Add one below.</div>`;
+  $("ruleList").querySelectorAll("button").forEach(b => b.onclick = () => saveCfg({ rules: rules.filter((_, j) => j !== +b.dataset.i) }));
+}
+const ruleAppShown = () => { $("ruleApp").hidden = !$("ruleMetric").value.startsWith("app_"); };
+$("ruleMetric").onchange = () => { ruleAppShown(); $("ruleValue").value = { app_mem: 4, app_cpu: 50, cpu: 90, mem: 90, cpu_temp: 90, gpu_temp: 85 }[$("ruleMetric").value]; };
+$("ruleAdd").onclick = async () => {
+  const r = { metric: $("ruleMetric").value, app: $("ruleApp").value.trim(), value: +$("ruleValue").value, mins: +$("ruleMins").value };
+  if (r.metric.startsWith("app_") && !r.app) { $("ruleMsg").textContent = "Type the app's name, for example chrome.exe."; return; }
+  if (r.metric.startsWith("app_") && !/\.exe$/i.test(r.app)) r.app += ".exe";
+  await saveCfg({ rules: [...rules, r] });
+  $("ruleMsg").textContent = rules.length > 0 && rules.some(x => ruleLabel(x) === ruleLabel(r)) ? `Added: ${ruleLabel(r)}.` : "That alert couldn't be added. Check the numbers.";
+};
 $("remEnabled").onchange = e => saveCfg({ remote: { enabled: e.target.checked } });
 $("remNew").onclick = () => { if (confirm("Make a new link? Phones and PCs using the old link will lose access.")) saveCfg({ remote: { new_token: true } }); };
 

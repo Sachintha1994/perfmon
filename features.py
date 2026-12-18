@@ -69,6 +69,8 @@ DEFAULTS = {
         "battery_low": 15,        # % while on battery
         "throttle": True,
     },
+    "rules": [],                  # custom alert rules, see clean_rules()
+    "weekly_report": True,        # Monday notice that last week's report is ready
     "ping_host": "1.1.1.1",       # internet latency target ("" = gateway only)
     "history_days": 7,
     "speedtest_auto": 0,          # hours between automatic speed tests: 0 (off), 6 or 24
@@ -78,6 +80,65 @@ DEFAULTS = {
     # app's current default is used, so a better default reaches people who never changed it)
     "assistant": {"model": "qwen3:1.7b", "chosen": False},
 }
+
+
+RULE_METRICS = {  # metric -> (label, unit, min, max)
+    "cpu": ("CPU load", "%", 1, 100), "mem": ("Memory in use", "%", 1, 100),
+    "cpu_temp": ("CPU temperature", "°C", 30, 110), "gpu_temp": ("GPU temperature", "°C", 30, 110),
+    "app_cpu": ("App CPU", "%", 1, 100), "app_mem": ("App memory", "GB", 0.1, 256),
+}
+
+
+def clean_rules(rules):
+    """Validated custom alert rules: [{id, metric, app, value, mins}] (at most 20)."""
+    out = []
+    for r in rules[:20]:
+        if not isinstance(r, dict) or r.get("metric") not in RULE_METRICS:
+            continue
+        _, _, lo, hi = RULE_METRICS[r["metric"]]
+        v, m = r.get("value"), r.get("mins", 0)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
+            continue
+        if isinstance(m, bool) or not isinstance(m, (int, float)) or not 0 <= m <= 60:
+            continue
+        app = r.get("app") if isinstance(r.get("app"), str) else ""
+        app = app.strip()[:80]
+        if r["metric"].startswith("app_") and not re.fullmatch(r"[\w .()+\-]{1,80}", app):
+            continue
+        rid = r.get("id") if isinstance(r.get("id"), str) and re.fullmatch(r"[\w-]{1,24}", r["id"]) else secrets.token_hex(4)
+        out.append({"id": rid, "metric": r["metric"], "app": app if r["metric"].startswith("app_") else "",
+                    "value": v, "mins": m})
+    return out
+
+
+def rule_value(rule, snap):
+    """The rule's metric in this sample (None if it can't be read). App metrics add up every
+    process with that name, so "chrome.exe" means all of Chrome."""
+    m, t = rule["metric"], snap.get("temps") or {}
+    if m == "cpu":
+        return snap.get("cpu")
+    if m == "mem":
+        return (snap.get("mem") or {}).get("percent")
+    if m in ("cpu_temp", "gpu_temp"):
+        return t.get(m[:3])
+    name, seen, cpu, mem = rule["app"].lower(), set(), 0.0, 0
+    for p in (snap.get("procs_cpu") or []) + (snap.get("procs_mem") or []):
+        if (p.get("name") or "").lower() == name and p.get("pid") not in seen:
+            seen.add(p.get("pid"))
+            cpu += p.get("cpu") or 0
+            mem += p.get("mem") or 0
+    if not seen:
+        return 0.0
+    return cpu if m == "app_cpu" else mem / 1024 ** 3
+
+
+def rule_text(rule):
+    label, unit, _, _ = RULE_METRICS[rule["metric"]]
+    who = f"{rule['app']} " if rule["app"] else ""
+    what = "CPU" if rule["metric"] == "app_cpu" else "memory" if rule["metric"] == "app_mem" else label
+    sep = "" if unit == "%" else " "
+    hold = f" for {rule['mins']:g} min" if rule["mins"] else ""
+    return f"{who}{what} above {rule['value']:g}{sep}{unit}{hold}"
 
 
 class Settings:
@@ -136,6 +197,10 @@ class Settings:
                 if isinstance(a.get(k), bool):
                     ca[k] = a[k]
             clean["alerts"] = ca
+        if isinstance(patch.get("rules"), list):
+            clean["rules"] = clean_rules(patch["rules"])
+        if isinstance(patch.get("weekly_report"), bool):
+            clean["weekly_report"] = patch["weekly_report"]
         r = patch.get("remote")
         if isinstance(r, dict):
             cr = {}
@@ -311,6 +376,46 @@ class History:
                 (since,)).fetchall()
         return {"days": days, "cells": [{"d": r[0], "h": r[1], "cpu": r[2], "mem": r[3], "mins": round(r[4] * 10 / 60)}
                                         for r in rows]}
+
+    def daily(self, days, until=None):
+        """One row per local day: averages, peaks and busy minutes."""
+        until = time.time() if until is None else until
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT strftime('%Y-%m-%d', t, 'unixepoch', 'localtime') AS d, COUNT(*), AVG(cpu), MAX(cpu), AVG(mem), "
+                "MAX(mem), MAX(cpu_temp), SUM(CASE WHEN cpu >= 90 THEN 1 ELSE 0 END), SUM(throttle) "
+                "FROM samples WHERE t >= ? AND t <= ? GROUP BY d ORDER BY d", (until - days * 86400, until)).fetchall()
+        mins = lambda k: round((k or 0) * 10 / 60)
+        return [{"day": r[0], "mins": mins(r[1]), "cpu_avg": r[2], "cpu_max": r[3], "mem_avg": r[4], "mem_max": r[5],
+                 "cpu_temp_max": r[6], "cpu_busy_mins": mins(r[7]), "throttle_mins": mins(r[8])} for r in rows]
+
+    def spikes(self, hours, cpu=85, mem=90, gap=60, limit=30):
+        """Stretches where CPU or memory ran high, newest first, each with the apps that were on
+        top during it (from the per-minute app table, widened by a minute so short spikes match)."""
+        since = time.time() - hours * 3600
+        with self.lock:
+            rows = self.db.execute("SELECT t, cpu, mem FROM samples WHERE t >= ? AND (cpu >= ? OR mem >= ?) ORDER BY t",
+                                   (since, cpu, mem)).fetchall()
+        runs = []
+        for t, c, m in rows:
+            c, m = c or 0, m or 0
+            if runs and t - runs[-1]["end"] <= gap:
+                r = runs[-1]
+                r["end"], r["cpu_max"], r["mem_max"] = t, max(r["cpu_max"], c), max(r["mem_max"], m)
+            else:
+                runs.append({"start": t, "end": t, "cpu_max": c, "mem_max": m})
+        runs = runs[-limit:][::-1]
+        with self.lock:
+            for r in runs:
+                r["secs"] = r["end"] - r["start"] + 10
+                r["kind"] = "cpu" if r["cpu_max"] >= cpu else "mem"
+                apps = self.db.execute("SELECT name, AVG(cpu), MAX(mem) FROM apps WHERE t >= ? AND t <= ? "
+                                       "GROUP BY name ORDER BY 2 DESC LIMIT 5", (r["start"] - 60, r["end"] + 60)).fetchall()
+                r["apps"] = [{"name": a[0], "cpu": a[1], "mem": a[2]} for a in apps]
+                ev = self.db.execute("SELECT t, kind, text FROM events WHERE t >= ? AND t <= ? ORDER BY t LIMIT 5",
+                                     (r["start"] - 60, r["end"] + 60)).fetchall()
+                r["events"] = [{"t": e[0], "kind": e[1], "text": e[2]} for e in ev]
+        return runs
 
     def summary(self, hours, until=None):
         """Averages, peaks, top apps and events for the `hours` before `until` (default: now)."""
@@ -510,6 +615,11 @@ class Alerts:
         if a["throttle"]:
             self._cond("throttle", th.get("active"), 30, "CPU is throttling",
                        f"Running at {th.get('pct')}% of its normal speed because of {th.get('reason')}.")
+        for r in self.settings.get("rules") or []:
+            v = rule_value(r, snap)
+            unit = RULE_METRICS[r["metric"]][1]
+            self._cond(f"rule:{r['id']}", v is not None and v > r["value"], r["mins"] * 60, "Your alert: " + rule_text(r),
+                       f"Now {v:.1f} {unit}." if v is not None else "")
         for d in t.get("drives") or []:
             self._cond(f"ssd:{d['name']}", d.get("status") == "Critical", 0, "Drive health critical",
                        f"{d['name']}: back up your files.")
@@ -1923,3 +2033,91 @@ def troubleshoot(snap, startup=None, plans=None, summary=None):
     verdict = (f"Found {bad} problem{'s' * (bad != 1)} slowing your PC" if bad else
                f"Nothing serious, {warn} thing{'s' * (warn != 1)} worth a look" if warn else "Your PC looks healthy")
     return {"verdict": verdict, "bad": bad, "warn": warn, "checks": out, "time": time.time()}
+
+
+# --------------------------------------------------------------------------- #
+# Weekly health report
+# --------------------------------------------------------------------------- #
+def weekly_data(history, health=None, events_info=None, now=None):
+    """Last 7 days against the 7 before them (when history goes back that far)."""
+    now = time.time() if now is None else now
+    this, prev = history.summary(168, now), history.summary(168, now - 168 * 3600)
+    crashes = [e for e in (events_info or {}).get("events", []) if e["kind"] in ("bsod", "unexpected")
+               and e["t"] >= now - 7 * 86400]
+    alerts = [e for e in this["events"] if e["kind"] == "alert"]
+    spikes = [s for s in history.spikes(168) if s["start"] <= now]
+    return {"now": now, "this": this, "prev": prev if prev["samples"] else None,
+            "days": history.daily(7, now), "health": health, "crashes": crashes,
+            "alerts": len(alerts), "spikes": spikes[:8]}
+
+
+def _trend(cur, old, lower_is_better=True, unit="%"):
+    if cur is None:
+        return "–"
+    s = f"{cur:.0f}{unit}"
+    if old is None:
+        return s
+    d = cur - old
+    if abs(d) < 1:
+        return s + " (same as last week)"
+    better = (d < 0) == lower_is_better
+    return s + f" ({'▼' if d < 0 else '▲'} {abs(d):.0f}{unit} vs last week, {'better' if better else 'worse'})"
+
+
+def weekly_report_html(data, hostname):
+    e = html.escape
+    t, p = data["this"], data["prev"] or {}
+    f1 = lambda v, u="": "–" if v is None else f"{v:.0f}{u}"
+    hm = lambda m: f"{m // 60} h {m % 60} min" if m >= 60 else f"{m} min"
+    rows = lambda pairs: "".join(f"<tr><th>{e(str(k))}</th><td>{e(str(v))}</td></tr>" for k, v in pairs)
+    secs = []
+    if data["health"]:
+        h = data["health"]
+        secs.append(("Health score today", f"<p class='score'>{h['score']}<small>/100</small></p>" +
+                     ("<ul>" + "".join(f"<li>{e(x['text'])}</li>" for x in h["tips"]) + "</ul>" if h["tips"] else "<p>No problems found.</p>")))
+    if not t["samples"]:
+        secs.append(("This week", "<p>No history saved yet. Keep PerfMon running and check again in a few days.</p>"))
+    else:
+        secs.append(("This week at a glance", "<table>" + rows([
+            ("PerfMon was watching for", hm(t["covered_mins"])),
+            ("Average CPU", _trend(t["cpu_avg"], p.get("cpu_avg"))),
+            ("Average memory", _trend(t["mem_avg"], p.get("mem_avg"))),
+            ("Hottest CPU", _trend(t["cpu_temp_max"], p.get("cpu_temp_max"), unit=" °C")),
+            ("Time with CPU over 90%", hm(t["cpu_busy_mins"])),
+            ("Time with memory over 90%", hm(t["mem_full_mins"])),
+            ("Time throttled", hm(t["throttle_mins"])),
+            ("Alerts", data["alerts"]),
+            ("Crashes or unexpected shutdowns", len(data["crashes"])),
+        ]) + "</table>"))
+        bar = lambda v, c: f"<span class='bar' style='width:{max(0, min(100, v or 0)):.0f}%;background:{c}'></span>"
+        days = "".join(f"<tr><th>{time.strftime('%a %d %b', time.strptime(d['day'], '%Y-%m-%d'))}</th>"
+                       f"<td>{bar(d['cpu_avg'], '#e8733a')} CPU {f1(d['cpu_avg'], '%')} avg, {f1(d['cpu_max'], '%')} peak</td>"
+                       f"<td>{bar(d['mem_avg'], '#3a7be8')} Memory {f1(d['mem_avg'], '%')}</td>"
+                       f"<td>{f1(d['cpu_temp_max'], ' °C')}</td></tr>" for d in data["days"])
+        secs.append(("Day by day", "<table class='days'><tr><th></th><th>CPU</th><th>Memory</th><th>Hottest</th></tr>" + days + "</table>"))
+        secs.append(("Hungriest apps", "<table>" + rows([(a["name"], f"{a['cpu']:.1f}% CPU on average, up to {a['mem'] / 1024 ** 3:.1f} GB")
+                                                         for a in t["apps"][:6]]) + "</table>" if t["apps"] else "<p>–</p>"))
+        if data["spikes"]:
+            secs.append(("Busiest moments", "<table>" + rows([
+                (time.strftime("%a %H:%M", time.localtime(s["start"])),
+                 f"{'CPU ' + f1(s['cpu_max'], '%') if s['kind'] == 'cpu' else 'Memory ' + f1(s['mem_max'], '%')} for {hm(max(1, round(s['secs'] / 60)))}"
+                 + (f" · {', '.join(a['name'] for a in s['apps'][:3])}" if s["apps"] else "")) for s in data["spikes"]]) + "</table>"))
+    if data["crashes"]:
+        secs.append(("Crashes", "<table>" + rows([(time.strftime("%a %d %b %H:%M", time.localtime(c["t"])), c["text"])
+                                                  for c in data["crashes"][:10]]) + "</table>"))
+    body = "".join(f"<section><h2>{e(h)}</h2>{c}</section>" for h, c in secs)
+    start = time.strftime("%d %b", time.localtime(data["now"] - 7 * 86400))
+    end = time.strftime("%d %b %Y", time.localtime(data["now"]))
+    doc = f"""<!doctype html><html><head><meta charset="utf-8"><title>PerfMon weekly report – {e(hostname)}</title>
+<style>body{{font:14px 'Segoe UI',system-ui,sans-serif;color:#111;max-width:900px;margin:32px auto;padding:0 20px}}
+h1{{margin:0}}.sub{{color:#666;margin:4px 0 24px}}section{{border:1px solid #ddd;border-radius:10px;padding:14px 18px;margin:0 0 14px;break-inside:avoid}}
+h2{{font-size:16px;margin:0 0 10px}}table{{border-collapse:collapse;width:100%}}th{{text-align:left;font-weight:500;color:#555;padding:4px 8px 4px 0;vertical-align:top}}
+td{{padding:4px 8px 4px 0}}.score{{font-size:40px;font-weight:700;margin:0}}.score small{{font-size:16px;color:#777}}
+.bar{{display:block;height:6px;border-radius:3px;margin-bottom:3px;min-width:2px}}
+.print{{position:fixed;top:16px;right:16px;padding:8px 14px;border-radius:8px;border:0;background:#2a6ff0;color:#fff;cursor:pointer}}
+@media print{{.print{{display:none}}}}</style></head><body>
+<button class="print" onclick="print()">Print / Save as PDF</button>
+<h1>PerfMon weekly report</h1><p class="sub">{e(hostname)} · {start} – {end}</p>{body}</body></html>"""
+    path = downloads_dir() / f"PerfMon-weekly-{time.strftime('%Y%m%d', time.localtime(data['now']))}.html"
+    path.write_text(doc, encoding="utf-8")
+    return path
