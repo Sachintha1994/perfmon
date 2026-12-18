@@ -258,6 +258,9 @@ perfmon/
 
 ## Changelog
 
+**2.0.1**
+- **Ask PerfMon** is now a round chat button at the bottom right of every page. Click it to open the chat over the page; close with ✕ or Esc (Ctrl+K also opens it).
+
 **2.0.0** — Big feature release.
 - **Find and fix slowdowns:** a troubleshooter (Tools: "Is my PC slow? Find out why") checks CPU, memory, heat, disk, startup apps, restarts and the power plan, and offers a one-click fix.
 - **History:** a "What happened?" list shows when CPU or memory ran high and which apps were busy. A weekly health report, with an optional Monday notice, opens in your browser and can be saved as PDF.
