@@ -7,7 +7,7 @@
 <p align="center">
   A live performance monitor and benchmark for Windows laptops and PCs —<br>
   real-time graphs for CPU, memory, disk, network, battery and temperatures in a clean desktop app,<br>
-  with four looks to pick from (Aurora, Fluent, Neon, Ember), each in dark and light.
+  with five looks to pick from (Lumen, Aurora, Fluent, Neon, Ember), each in dark and light.
 </p>
 
 <p align="center">
@@ -31,15 +31,17 @@
 - **Storage** — used / free space for every drive, plus **drive health**: life left, temperature, power-on hours, data written, spare blocks, with a Good / Fair / Critical rating.
 - **Network** — Wi-Fi signal, speed, band and security; ping, packet loss and jitter to your router and the internet; which apps are online.
 - **History** — every 10 seconds saved to a local database (1 / 7 / 30 days): CPU, memory, temperatures, battery and power charts for the last hour, day, week or month, a **health score** with plain-language tips, a **battery report** (time on battery, drain per hour, how long a full charge lasts, capacity over time), the hungriest apps and minutes spent throttling or maxed out.
-- **Ask PerfMon (AI chat)** — ask in plain words ("Why is my PC slow right now?", "What used the most memory yesterday?") and get an answer from an AI model that runs **on your own PC** with [Ollama](https://ollama.com) (free, open source; nothing leaves the computer). PerfMon picks the data that fits the question (live readings, history, health score, crash log, startup apps, drives) and the model explains it; the page shows which data was used. It can only look: it never closes apps or changes settings. One-time setup: install Ollama, then PerfMon downloads the model for you (default `qwen3:1.7b`, about 1.4 GB, fast enough on a laptop without a graphics card). With a graphics card, `qwen3:4b` or `qwen3:8b` give better answers: pick one on the Ask PerfMon page.
-- **Alerts** — Windows notifications when the CPU is too hot, maxed out, memory is full, a drive is almost full, the battery is low, the CPU throttles or a drive's health turns critical. Limits are adjustable.
+- **Ask PerfMon (AI chat)** — ask in plain words ("Why is my PC slow right now?", "What used the most memory yesterday?") and get an answer from an AI model that runs **on your own PC** with [Ollama](https://ollama.com) (free, open source; nothing leaves the computer). PerfMon picks the data that fits the question (live readings, history, health score, crash log, startup apps, drives) and the model explains it; the chat shows which data was used. It can only look: it never closes apps or changes settings. One-time setup: install Ollama, then PerfMon downloads the model for you (default `qwen3:1.7b`, about 1.4 GB, fast enough on a laptop without a graphics card). With a graphics card, `qwen3:4b` or `qwen3:8b` give better answers: pick one in the Ask PerfMon chat. Open it with the round button at the bottom right of any page.
+- **Alerts** — Windows notifications when the CPU is too hot, maxed out, memory is full, a drive is almost full, the battery is low, the CPU throttles or a drive's health turns critical. Limits are adjustable, and you can add your own rules, such as "chrome.exe memory above 4 GB for 2 min".
 - **Startup & events** — startup apps with on/off switches (like Task Manager), boot-to-sign-in time, blue screens and unexpected shutdowns, and apps that crashed or froze in the last 30 days.
+- **Troubleshooter** — "Is my PC slow? Find out why" on the Tools page checks CPU, memory, heat, disk, startup apps, restarts and the power plan, and offers a one-click fix.
 - **Tools** — cleanup (temp files, crash dumps, thumbnail cache, Recycle Bin), large-file finder, power-plan switcher, CPU **stress test** with a cooling verdict, CSV export of history and a printable **system report**.
 - **Tray icon & mini overlay** — closing the window keeps PerfMon in the tray (live CPU % on the icon, alerts keep working); a small always-on-top overlay shows CPU, memory, temperature and network.
+- **Game mode** — a small overlay with FPS, CPU and GPU while a full-screen game runs (FPS needs PerfMon to run as administrator).
 - **Remote view & other PCs** — optionally view this PC's dashboard from a phone or another PC on your network (read-only, link with a secret token), and watch several PCs from one dashboard.
 - **Benchmark** — a ~20 second test of single-core CPU, multi-core CPU, memory bandwidth and disk read/write speed, producing an overall score. Results are saved so you can track scores over time.
 - **Built-in updates** — PerfMon tells you when a new version is out and can download, verify and install it for you ([details](#updating)).
-- **Four styles, dark and light** — pick a look under **Settings → Appearance**: **Aurora** (frosted glass, cyan to violet; the default), **Fluent** (calm Windows 11 grey and blue), **Neon** (black with an electric green glow) or **Ember** (the classic graphite and orange). Every style has a dark and a light theme (the **Theme** button at the bottom of the sidebar). Your choice is remembered on this PC.
+- **Five styles, dark and light** — pick a look under **Settings → Appearance**: **Lumen** (frosted glass with a warm orange glow; the default), **Aurora** (frosted glass, cyan to violet), **Fluent** (calm Windows 11 grey and blue), **Neon** (black with an electric green glow) or **Ember** (the classic graphite and orange). Every style has a dark and a light theme (the **Theme** button at the bottom of the sidebar). Your choice is remembered on this PC.
 - **Keyboard friendly** — the sidebar navigation works with Tab and Enter, focus is always clearly visible, and small text meets contrast guidelines.
 - **Settings** — °C / °F, refresh rate (1, 2 or 5 s), history length, alert limits, tray behaviour, appearance.
 
